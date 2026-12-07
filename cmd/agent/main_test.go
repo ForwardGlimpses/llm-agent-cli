@@ -83,6 +83,32 @@ func TestRunKBUnknownCommand(t *testing.T) {
 	}
 }
 
+func TestParseSearchPositional(t *testing.T) {
+	cases := []struct {
+		args   []string
+		query  string
+		topK   int
+		filter string
+	}{
+		{[]string{"hello world", "--top-k", "3"}, "hello world", 3, ""},
+		{[]string{"--top-k", "3", "hello world"}, "hello world", 3, ""},
+		{[]string{"hello", "--top-k", "2", "--filter", "category=API 接入"}, "hello", 2, "category=API 接入"},
+	}
+	for _, tc := range cases {
+		fs := flag.NewFlagSet("search", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		topK := fs.Int("top-k", 5, "")
+		filter := fs.String("filter", "", "")
+		query, err := parseSearchPositional(fs, tc.args)
+		if err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		if query != tc.query || *topK != tc.topK || *filter != tc.filter {
+			t.Fatalf("%v => query=%q topK=%d filter=%q", tc.args, query, *topK, *filter)
+		}
+	}
+}
+
 func TestBuildRegistryIncludesOptionalTool(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.toolsList = "calculator"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -50,6 +51,18 @@ func validateIterativeScan(value string) error {
 	}
 }
 
+// parseSearchPositional accepts flags before or after the query text, matching
+// the top-level `agent "question" --flag` behaviour. Without this, Go's flag
+// package stops at the first positional argument and `--top-k 3` would be
+// appended to the query string.
+func parseSearchPositional(fs *flag.FlagSet, args []string) (string, error) {
+	query, flagArgs := splitQuestion(fs, args)
+	if err := fs.Parse(flagArgs); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(query), nil
+}
+
 // ---------------------------------------------------------------- search
 
 func kbSearch(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -65,12 +78,17 @@ func kbSearch(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	fs.Var(&filters, "filter", "metadata 精确过滤，可重复，如 --filter category=API接入")
 	var embFlags embedFlags
 	addEmbedFlags(fs, &embFlags)
-	if code := parseKBFlags(fs, args, stderr); code >= 0 {
-		return code
+	positional, err := parseSearchPositional(fs, args)
+	if err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		fmt.Fprintf(stderr, "参数错误：%v\n", err)
+		return 2
 	}
 	query := strings.TrimSpace(*queryFlag)
 	if query == "" {
-		query = strings.TrimSpace(strings.Join(fs.Args(), " "))
+		query = positional
 	}
 	if query == "" {
 		fmt.Fprintln(stderr, "缺少查询文本：agent kb search --dsn ... \"你的问题\"")
