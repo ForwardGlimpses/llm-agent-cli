@@ -37,6 +37,13 @@ func ExtractAnswer(question string, contexts []Context) string {
 	if len(qgrams) == 0 {
 		return RefusalText
 	}
+	hasQuestionID := false
+	for g := range qgrams {
+		if isIdentifier(g) {
+			hasQuestionID = true
+			break
+		}
+	}
 	var candidates []sentenceCandidate
 	for _, c := range contexts {
 		for _, s := range splitSentences(c.Content) {
@@ -52,7 +59,13 @@ func ExtractAnswer(question string, contexts []Context) string {
 					hasIdentifier = true
 				}
 			}
-			if overlap == 0 || (overlap < 2 && !hasIdentifier) {
+			if overlap == 0 {
+				continue
+			}
+			if hasQuestionID && !hasIdentifier {
+				continue
+			}
+			if !hasQuestionID && overlap < 4 {
 				continue
 			}
 			// Prefer earlier contexts, then sentences with more query overlap.

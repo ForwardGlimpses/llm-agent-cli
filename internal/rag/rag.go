@@ -15,13 +15,14 @@ import (
 
 // Context is one numbered passage shown to the generator.
 type Context struct {
-	Index    int            `json:"index"`
-	DocID    string         `json:"doc_id"`
-	ChunkID  string         `json:"chunk_id"`
-	Title    string         `json:"title"`
-	Content  string         `json:"content"`
-	Metadata map[string]any `json:"metadata,omitempty"`
-	Score    float64        `json:"score"`
+	Index      int            `json:"index"`
+	DocID      string         `json:"doc_id"`
+	ChunkID    string         `json:"chunk_id"`
+	ChunkIndex int            `json:"chunk_index"`
+	Title      string         `json:"title"`
+	Content    string         `json:"content"`
+	Metadata   map[string]any `json:"metadata,omitempty"`
+	Score      float64        `json:"score"`
 }
 
 // Retriever returns ranked contexts for a question.
@@ -162,15 +163,32 @@ func ValidateCitations(text string, n int) ([]int, []string) {
 	return cites, invalid
 }
 
-// IsRefusal reports whether the answer is a refusal.
+// IsRefusal reports whether the answer is a refusal. Markers must start a
+// sentence (or be the whole short answer); a substring such as "没有足够的权限"
+// inside a normal sentence must not be classified as a refusal.
 func IsRefusal(text string) bool {
 	t := strings.TrimSpace(text)
 	if t == "" {
 		return true
 	}
-	for _, marker := range []string{"无法从知识库", "无法回答", "资料不足", "没有足够", "不知道", "cannot answer", "not enough information"} {
-		if strings.Contains(strings.ToLower(t), strings.ToLower(marker)) {
-			return true
+	markers := []string{
+		"无法从知识库", "无法回答", "不能回答", "不知道",
+		"资料不足", "未找到", "没有找到", "cannot answer", "not enough information",
+	}
+	for _, s := range splitSentences(t) {
+		low := strings.ToLower(strings.TrimSpace(s))
+		for _, m := range markers {
+			if strings.HasPrefix(low, m) {
+				return true
+			}
+		}
+	}
+	if utf8.RuneCountInString(t) <= 12 {
+		low := strings.ToLower(t)
+		for _, m := range []string{"无法", "不能", "不知道"} {
+			if strings.Contains(low, m) {
+				return true
+			}
 		}
 	}
 	return false
@@ -249,13 +267,14 @@ func BuildContexts(hits []kb.Hit) []Context {
 			}
 		}
 		out = append(out, Context{
-			Index:    i + 1,
-			DocID:    h.DocID,
-			ChunkID:  h.ID,
-			Title:    h.Title,
-			Content:  content,
-			Metadata: h.Metadata,
-			Score:    h.Score,
+			Index:      i + 1,
+			DocID:      h.DocID,
+			ChunkID:    h.ID,
+			ChunkIndex: h.ChunkIndex,
+			Title:      h.Title,
+			Content:    content,
+			Metadata:   h.Metadata,
+			Score:      h.Score,
 		})
 	}
 	return out

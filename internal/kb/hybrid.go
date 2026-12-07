@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -50,7 +51,6 @@ func (s *Store) Retrieve(ctx context.Context, queryText string, vector []float32
 	stats.LexicalCandidates = len(lexicalHits)
 
 	// 3) Reciprocal Rank Fusion, k=60.
-	const rrfK = 60
 	type fused struct {
 		hit Hit
 		rrf float64
@@ -62,7 +62,7 @@ func (s *Store) Retrieve(ctx context.Context, queryText string, vector []float32
 			f = &fused{hit: h}
 			byID[h.ID] = f
 		}
-		f.rrf += 1.0 / float64(rrfK+rank+1)
+		f.rrf += rrfScore(rank)
 		if h.Content != "" && f.hit.Content == "" {
 			f.hit = h
 		}
@@ -91,9 +91,11 @@ func (s *Store) Retrieve(ctx context.Context, queryText string, vector []float32
 	if err := s.fillScores(ctx, vector, queryText, fusedHits); err != nil {
 		return nil, stats, err
 	}
+	stats.FillMS = float64(time.Since(start).Microseconds()) / 1000
 
 	// 5) Lightweight heuristic reranker. The vector weight is deliberately
 	// high so hybrid retrieval does not lose the ANN ranking it was built on.
+	start = time.Now()
 	if opts.Rerank || opts.Mode == ModeHybridRerank {
 		maxRRF := 0.0
 		for _, h := range fusedHits {
@@ -108,6 +110,7 @@ func (s *Store) Retrieve(ctx context.Context, queryText string, vector []float32
 			}
 			fusedHits[i].Score = 0.995*clamp01(fusedHits[i].Score) + 0.003*clamp01(fusedHits[i].Lexical) + 0.002*rrf
 		}
+		boostExactIdentifiers(queryText, fusedHits)
 		sort.SliceStable(fusedHits, func(i, j int) bool { return fusedHits[i].Score > fusedHits[j].Score })
 	}
 	stats.RerankMS = float64(time.Since(start).Microseconds()) / 1000
@@ -125,6 +128,13 @@ func (s *Store) Retrieve(ctx context.Context, queryText string, vector []float32
 	return fusedHits, stats, nil
 }
 
+const rrfK = 60
+
+// rrfScore is the Reciprocal Rank Fusion contribution of a 1-based rank.
+func rrfScore(rank int) float64 {
+	return 1.0 / float64(rrfK+rank+1)
+}
+
 func clamp01(v float64) float64 {
 	if v < 0 {
 		return 0
@@ -133,6 +143,65 @@ func clamp01(v float64) float64 {
 		return 1
 	}
 	return v
+}
+
+// identifierTokens returns error codes, ticket IDs and similar strong tokens.
+// Pure years are excluded so "2026 骞?.." does not get an artificial boost.
+func identifierTokens(text string) []string {
+	fields := strings.FieldsFunc(text, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range fields {
+		f = strings.ToLower(f)
+		if len(f) < 4 || seen[f] {
+			continue
+		}
+		hasDigit := false
+		for _, r := range f {
+			if r >= '0' && r <= '9' {
+				hasDigit = true
+			}
+		}
+		if !hasDigit || isYearToken(f) {
+			continue
+		}
+		seen[f] = true
+		out = append(out, f)
+	}
+	return out
+}
+
+func isYearToken(s string) bool {
+	if len(s) != 4 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return (s[0] == '1' && s[1] == '9') || (s[0] == '2' && s[1] == '0')
+}
+
+// boostExactIdentifiers promotes candidates that contain an error code or
+// ticket ID from the question. Paraphrased questions often omit title words
+// while keeping the unique code; this keeps those gold documents retrievable.
+func boostExactIdentifiers(query string, hits []Hit) {
+	ids := identifierTokens(query)
+	if len(ids) == 0 {
+		return
+	}
+	for i := range hits {
+		text := strings.ToLower(hits[i].Title + "\n" + hits[i].Content)
+		for _, id := range ids {
+			if strings.Contains(text, id) {
+				hits[i].Score += 0.10
+				break
+			}
+		}
+	}
 }
 
 // lexicalSearch runs pg_trgm similarity candidates. The GIN trigram index is
@@ -180,6 +249,33 @@ func (s *Store) lexicalSearch(ctx context.Context, query string, filter map[stri
 		if err != nil {
 			return nil, err
 		}
+	}
+	// Exact error codes / ticket IDs are stronger than trigram similarity.
+	// A paraphrased question often keeps only the code, so fetch those rows
+	// explicitly and merge them into the lexical candidate list.
+	seen := make(map[string]bool, len(hits))
+	for _, h := range hits {
+		seen[h.ID] = true
+	}
+	for _, id := range identifierTokens(query) {
+		extra, err := scanLexicalRows(ctx, tx, `
+			SELECT id, doc_id, chunk_index, title, content, metadata,
+			       word_similarity($1, title) AS lexical
+			FROM `+documentsTable+`
+			WHERE title ILIKE '%' || $1 || '%'
+			ORDER BY lexical DESC LIMIT $2`, id, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range extra {
+			if !seen[h.ID] {
+				seen[h.ID] = true
+				hits = append(hits, h)
+			}
+		}
+	}
+	if len(hits) > limit {
+		hits = hits[:limit]
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err

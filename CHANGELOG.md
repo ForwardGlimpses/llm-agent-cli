@@ -18,6 +18,29 @@ marked **Breaking** below.
 - Context budget and history compaction
 - Parallel tool calls
 
+## [0.3.1] - 2026-12-07
+
+### Added
+
+- `agent kb ask`: user-facing RAG entry point that prints the answer, `[n]`
+  citations, and the `doc_id` each citation points to (`--json` supported).
+- Hand-written generation gold set: 20 colloquial paraphrases + 5 hard
+  negatives, evaluated side by side with the automatic 40-question set.
+- Exact identifier boost for error codes and ticket IDs in hybrid retrieval,
+  plus a title-only `ILIKE` lookup so paraphrased questions still find the
+  gold document without a content scan.
+
+### Changed
+
+- `kb ingest --replace` now defaults to true: re-running with a different
+  chunk size deletes old chunks by `doc_id` instead of leaving orphans.
+- `IsRefusal` now requires a sentence-start marker or a short refusal, so
+  phrases like “没有足够的权限” are not misclassified.
+- Retrieval timing is split into `fill_ms` and `rerank_ms`; benchmark tables
+  report them separately.
+- Retrieval tests cover RRF scoring, identifier tokens, doc dedupe, chunk
+  rebuildability, empty/no-punctuation documents, and hard-negative refusal.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

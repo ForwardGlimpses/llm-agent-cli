@@ -43,6 +43,8 @@ func runKB(args []string, stdout, stderr io.Writer) int {
 		return kbStats(ctx, args[1:], stdout, stderr)
 	case "search":
 		return kbSearch(ctx, args[1:], stdout, stderr)
+	case "ask":
+		return kbAsk(ctx, args[1:], stdout, stderr)
 	case "eval":
 		return kbEval(ctx, args[1:], stdout, stderr)
 	case "sweep":
@@ -62,6 +64,7 @@ func printKBUsage(w io.Writer) {
   agent kb init    --dsn "$KB_DSN" --dim 384 --metric cosine
   agent kb ingest  --dsn "$KB_DSN" --file datasets/kb-10k/corpus.jsonl --embed hash
   agent kb search  --dsn "$KB_DSN" "支付回调乱序怎么处理" --top-k 5
+  agent kb ask     --dsn "$KB_DSN" "支付回调乱序怎么处理"
   agent kb eval    --dsn "$KB_DSN" --queries datasets/kb-10k/queries.jsonl
   agent kb sweep   --dsn "$KB_DSN" --queries datasets/kb-10k/queries.jsonl --out sweep.csv
   agent kb index   --dsn "$KB_DSN" --type hnsw --m 16 --ef-construction 64
@@ -72,6 +75,7 @@ func printKBUsage(w io.Writer) {
   init     建 vector 扩展、表、metadata GIN 索引；--recreate 会清空数据
   ingest   批量 embedding + upsert，可选建 HNSW/IVFFlat 索引
   search   向量检索，支持 metadata 过滤与 JSON 输出
+  ask      带引用的 RAG 回答（[n] + doc_id 来源 + 拒答）
   eval     对一组查询输出 recall@k、MRR@10、Hit@k 与延迟
   sweep    扫描 HNSW ef_search / IVFFlat probes 和建索引参数，输出 CSV/Markdown
   index    重建或删除向量索引
@@ -313,7 +317,7 @@ func kbIngest(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	batch := fs.Int("batch", 256, "每批 upsert 行数")
 	chunkSize := fs.Int("chunk", 512, "切片大小（字符/rune，0 表示整篇入库，保留 v0.2 行为）")
 	overlap := fs.Int("overlap", 64, "切片重叠字符数")
-	replace := fs.Bool("replace", false, "先删除这些 doc_id 的旧切片，再写入（切换切片策略时使用）")
+	replace := fs.Bool("replace", true, "先按 doc_id 删除旧切片再写入（默认开启；--replace=false 保留追加语义）")
 	buildIndex := fs.String("build-index", "hnsw", "入库后建索引：hnsw|ivfflat|none")
 	m := fs.Int("m", 16, "HNSW m")
 	efc := fs.Int("ef-construction", 64, "HNSW ef_construction")

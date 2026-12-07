@@ -1,0 +1,25 @@
+{"id": "hard-001", "question": "新版本上线时 Pod 一直起不来，控制台只报 OPS-E8967，应该先查什么？", "answerable": true, "gold_doc_id": "kb-000001", "category": "部署与运维"}
+{"id": "hard-002", "question": "调用你们的监控接口时一直被拒绝，提示 API-E2082，是不是配额问题？", "answerable": true, "gold_doc_id": "kb-000501", "category": "API 接入"}
+{"id": "hard-003", "question": "这个月邮箱账单和实际使用量差了很多，单号 BILL-E3381，怎么核对？", "answerable": true, "gold_doc_id": "kb-001001", "category": "计费与套餐"}
+{"id": "hard-004", "question": "客户已经扣款了，云盘订单状态还停在未支付，错误码 PAY-E9115，怎么补状态？", "answerable": true, "gold_doc_id": "kb-001501", "category": "支付与退款"}
+{"id": "hard-005", "question": "退款提交好几天了还在审核，邮箱这边报 PAY-E6467，要催哪个环节？", "answerable": true, "gold_doc_id": "kb-002001", "category": "支付与退款"}
+{"id": "hard-006", "question": "工单服务跨机房调用老是超时，错误码 INC-E8597，如何定位？", "answerable": true, "gold_doc_id": "kb-002501", "category": "故障排查"}
+{"id": "hard-007", "question": "海外订单的清关进度一直不同步，文档里看到 ORD-E4182，怎么处理？", "answerable": true, "gold_doc_id": "kb-003001", "category": "订单与物流"}
+{"id": "hard-008", "question": "队列这边的跨境订单卡在清关中，ORD-E5621 是什么原因？", "answerable": true, "gold_doc_id": "kb-003501", "category": "订单与物流"}
+{"id": "hard-009", "question": "用户手抖点了两次，结果扣了两笔，PAY-E1359，能退吗？", "answerable": true, "gold_doc_id": "kb-004001", "category": "支付与退款"}
+{"id": "hard-010", "question": "热搜榜突然出现奇怪词条，SEARCH-E8377，怎么清理？", "answerable": true, "gold_doc_id": "kb-004501", "category": "搜索与推荐"}
+{"id": "hard-011", "question": "改了配置之后消息队列实例全重启了，OPS-E3581 怎么回滚？", "answerable": true, "gold_doc_id": "kb-005001", "category": "部署与运维"}
+{"id": "hard-012", "question": "用公司账号登录日历后页面白屏，AUTH-E4631，是回调配错了吗？", "answerable": true, "gold_doc_id": "kb-005501", "category": "账号与登录"}
+{"id": "hard-013", "question": "视频会议服务一推配置就重启，OPS-E1614，应该先看哪里？", "answerable": true, "gold_doc_id": "kb-006001", "category": "部署与运维"}
+{"id": "hard-014", "question": "表格打开变慢，缓存命中率掉得厉害，PERF-E8924 怎么排查？", "answerable": true, "gold_doc_id": "kb-006501", "category": "性能优化"}
+{"id": "hard-015", "question": "在线文档的退款一直没到账，状态卡在审核，PAY-E3330 找谁处理？", "answerable": true, "gold_doc_id": "kb-007001", "category": "支付与退款"}
+{"id": "hard-016", "question": "工单系统经常连不上数据库，PERF-E7140，是不是连接池满了？", "answerable": true, "gold_doc_id": "kb-007501", "category": "性能优化"}
+{"id": "hard-017", "question": "邮箱 SSO 登录后空白页，AUTH-E4293，怎么修？", "answerable": true, "gold_doc_id": "kb-008001", "category": "账号与登录"}
+{"id": "hard-018", "question": "手机切深色模式时页面一闪一闪，APP-E1702 有办法缓解吗？", "answerable": true, "gold_doc_id": "kb-008501", "category": "移动端"}
+{"id": "hard-019", "question": "套餐已经降级了还在扣原来的钱，BILL-E9556 怎么退差价？", "answerable": true, "gold_doc_id": "kb-009001", "category": "计费与套餐"}
+{"id": "hard-020", "question": "安卓手机退到后台就收不到邮件提醒，APP-E5301 要改什么配置？", "answerable": true, "gold_doc_id": "kb-009501", "category": "移动端"}
+{"id": "hard-neg-01", "question": "对象存储能不能直接挂载成 Windows 网络驱动器并支持断线重连？", "answerable": false}
+{"id": "hard-neg-02", "question": "API 网关的 WebSocket 连接最长可以保持多久？", "answerable": false}
+{"id": "hard-neg-03", "question": "企业邮箱如何配置 DMARC 报告并自动汇总到 SIEM？", "answerable": false}
+{"id": "hard-neg-04", "question": "工单系统支持按客户组织层级自动升级 SLA 吗？", "answerable": false}
+{"id": "hard-neg-05", "question": "数据库只读实例能否在不重启的情况下提升为主库？", "answerable": false}

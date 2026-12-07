@@ -20,6 +20,8 @@ type EvalResult struct {
 	P95         time.Duration `json:"-"`
 	P50MS       float64       `json:"p50_ms"`
 	P95MS       float64       `json:"p95_ms"`
+	FillP50MS   float64       `json:"fill_p50_ms"`
+	FillP95MS   float64       `json:"fill_p95_ms"`
 	RerankP50MS float64       `json:"rerank_p50_ms"`
 	RerankP95MS float64       `json:"rerank_p95_ms"`
 }
@@ -132,6 +134,7 @@ func (p *Prepared) EvaluateMode(ctx context.Context, store *Store, k, efSearch, 
 		mrrSum     float64
 		hitSum     float64
 		durations  = make([]time.Duration, 0, len(p.Queries))
+		fillDurs   = make([]time.Duration, 0, len(p.Queries))
 		rerankDurs = make([]time.Duration, 0, len(p.Queries))
 	)
 	for i := range p.Queries {
@@ -140,6 +143,7 @@ func (p *Prepared) EvaluateMode(ctx context.Context, store *Store, k, efSearch, 
 			return res, fmt.Errorf("query %s: %w", p.Queries[i].ID, err)
 		}
 		durations = append(durations, elapsed)
+		fillDurs = append(fillDurs, time.Duration(stats.FillMS*float64(time.Millisecond)))
 		rerankDurs = append(rerankDurs, time.Duration(stats.RerankMS*float64(time.Millisecond)))
 		exact := p.Exact[i]
 		// ANN recall@K against the exact top-K document set.
@@ -189,6 +193,12 @@ func (p *Prepared) EvaluateMode(ctx context.Context, store *Store, k, efSearch, 
 	res.P50, res.P95 = percentile(durations, 50), percentile(durations, 95)
 	res.P50MS = float64(res.P50.Microseconds()) / 1000
 	res.P95MS = float64(res.P95.Microseconds()) / 1000
+	if fillDurs != nil {
+		f50 := percentile(fillDurs, 50)
+		f95 := percentile(fillDurs, 95)
+		res.FillP50MS = float64(f50.Microseconds()) / 1000
+		res.FillP95MS = float64(f95.Microseconds()) / 1000
+	}
 	if rerankDurs != nil {
 		r50 := percentile(rerankDurs, 50)
 		r95 := percentile(rerankDurs, 95)

@@ -141,7 +141,8 @@ v0.3 把“向量检索”升级成“带引用、能拒答”的 RAG：
 - **重排**：向量相似度为主的轻量重排，输出 top-5；
 - **引用**：`internal/rag` 把上下文编号为 `[1]..[n]`，程序校验越界引用，失败回填重试，仍失败走兜底；
 - **拒答**：top score 低于阈值直接拒答，负样本不应强行生成；
-- **生成评测**：40 条金标（30 可答 + 10 不可答），输出引用有效率、覆盖率、Gold 命中、拒答率。
+- **生成评测**：40 条自动金标 + 25 条手写金标（20 条口语化改写 + 5 条难负样本），
+  输出引用有效率、覆盖率、Gold 命中、拒答率。
 
 ```powershell
 go run ./cmd/agent kb gen --n 10000 --queries 300 --gold 40 `
@@ -158,6 +159,10 @@ go run ./cmd/agent kb eval --dsn $env:KB_DSN `
 go run ./cmd/agent kb eval --dsn $env:KB_DSN --answer `
   --gold datasets/kb-v03/gold.jsonl --answer-mode extractive `
   --ef-search 128 --min-score 0.24
+
+# 用户入口：带 [n] 引用与 doc_id 来源的回答
+go run ./cmd/agent kb ask --dsn $env:KB_DSN `
+  "用户付完钱订单状态没变，PAY-E9115 怎么处理？"
 ```
 
 实测（详见 [docs/benchmarks/v0.3-retrieval.md](docs/benchmarks/v0.3-retrieval.md)）：
@@ -166,10 +171,11 @@ go run ./cmd/agent kb eval --dsn $env:KB_DSN --answer `
 | --- | ---: | ---: | ---: | ---: |
 | vector | 0.9393 | 0.9400 | 29.40 ms | — |
 | hybrid（RRF） | 0.7240 | 0.9633 | 42.79 ms | 3.07 ms |
-| **hybrid + rerank** | **0.9413** | **0.9600** | **43.62 ms** | **2.98 ms** |
+| **hybrid + rerank** | **0.9313** | **0.9967** | **49.72 ms** | **0.67 ms** |
 
-生成质量（extractive，离线可复现）：引用有效率 **100%**、覆盖率 **100%**、
-Gold 命中 **93.33%**、负样本拒答 **10/10**。设计见 [docs/v0.3-rag.md](docs/v0.3-rag.md)。
+生成质量（extractive，离线可复现，自动/手写两组）：引用有效率 **100% / 100%**、
+覆盖率 **100% / 100%**、Gold 命中 **100% / 100%**、负样本拒答 **10/10 与 5/5**。
+设计见 [docs/v0.3-rag.md](docs/v0.3-rag.md)。
 
 四张 v0.3 基准表：
 
@@ -552,8 +558,8 @@ RAG 回答层：
 4. top score 低于阈值直接拒答；
 5. 评测输出引用有效率、引用覆盖率、Gold 文档命中率、负样本拒答率。
 
-v0.3 实测：`recall@5=0.9413`、`Hit@5=0.9600`、检索 p95 43.62 ms、重排 p95 2.98 ms；
-生成侧引用有效率 100%、覆盖率 100%、Gold 命中 93.33%、负样本拒答 10/10。
+v0.3 实测：`recall@5=0.9313`、`Hit@5=0.9967`、检索 p95 49.72 ms、补分 p95 3.81 ms、重排 p95 0.67 ms；
+生成侧引用有效率 100%、覆盖率 100%、Gold 命中 100%、负样本拒答 10/10（手写集 5/5）。
 完整设计见 [docs/v0.3-rag.md](docs/v0.3-rag.md)。
 
 ## 测试
@@ -646,7 +652,7 @@ go vet ./...
 
 ## 版本与发布
 
-当前基线是 `v0.3.0`。版本号只有一个来源：
+当前基线是 `v0.3.1`。版本号只有一个来源：
 
 ```text
 internal/version/version.go
@@ -656,13 +662,13 @@ internal/version/version.go
 
 ```powershell
 go build -ldflags `
-  "-X agentcli/internal/version.Version=0.3.0 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
+  "-X agentcli/internal/version.Version=0.3.1 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
   -o bin/agent.exe ./cmd/agent
 ```
 
 ```text
 $ .\bin\agent.exe version
-agent 0.3.0 (abc1234)
+agent 0.3.1 (abc1234)
 ```
 
 - 分支模型、版本规则、release/hotfix 流程：[docs/releasing.md](docs/releasing.md)

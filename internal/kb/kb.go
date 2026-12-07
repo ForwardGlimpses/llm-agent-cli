@@ -259,6 +259,7 @@ type RetrievalStats struct {
 	Fused             int           `json:"fused"`
 	VectorMS          float64       `json:"vector_ms"`
 	LexicalMS         float64       `json:"lexical_ms"`
+	FillMS            float64       `json:"fill_ms"`
 	RerankMS          float64       `json:"rerank_ms"`
 }
 

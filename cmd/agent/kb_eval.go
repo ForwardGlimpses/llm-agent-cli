@@ -340,6 +340,7 @@ func kbEval(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "MRR@10  : %.4f\n", res.MRRAt10)
 	fmt.Fprintf(stdout, "Hit@%d   : %.4f (%d labeled)\n", res.K, res.HitAtK, res.Labeled)
 	fmt.Fprintf(stdout, "ANN     : p50 %.2fms · p95 %.2fms\n", res.P50MS, res.P95MS)
+	fmt.Fprintf(stdout, "fill    : p50 %.2fms · p95 %.2fms\n", res.FillP50MS, res.FillP95MS)
 	fmt.Fprintf(stdout, "rerank  : p50 %.2fms · p95 %.2fms\n", res.RerankP50MS, res.RerankP95MS)
 	fmt.Fprintf(stdout, "exact   : p50 %.2fms · p95 %.2fms\n",
 		float64(prepared.ExactP50.Microseconds())/1000, float64(prepared.ExactP95.Microseconds())/1000)

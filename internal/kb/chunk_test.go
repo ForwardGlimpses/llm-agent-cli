@@ -53,6 +53,63 @@ func TestChunkDocumentRejectsBadOverlap(t *testing.T) {
 	}
 }
 
+func TestChunkDocumentEmptyContent(t *testing.T) {
+	chunks, err := ChunkDocument(Document{ID: "d1", Title: "t"}, 128, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chunks) != 1 || chunks[0].ID != "d1#000" || chunks[0].ChunkIndex != 0 {
+		t.Fatalf("empty chunks = %+v", chunks)
+	}
+}
+
+func TestChunkDocumentLongWithoutPunctuation(t *testing.T) {
+	doc := Document{ID: "d1", Content: strings.Repeat("x", 1000)}
+	chunks, err := ChunkDocument(doc, 128, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chunks) < 5 {
+		t.Fatalf("got %d chunks", len(chunks))
+	}
+	for i, c := range chunks {
+		if utf8.RuneCountInString(c.Content) > 128 {
+			t.Fatalf("chunk %d too long: %d", i, utf8.RuneCountInString(c.Content))
+		}
+	}
+}
+
+func TestChunkDocumentPrefersBoundary(t *testing.T) {
+	content := strings.Repeat("甲", 90) + "。" + strings.Repeat("乙", 200)
+	chunks, err := ChunkDocument(Document{ID: "d1", Content: content}, 100, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(chunks[0].Content, "。") {
+		t.Fatalf("first chunk does not end on boundary: %q", chunks[0].Content)
+	}
+}
+
+func TestChunkDocumentDeterministic(t *testing.T) {
+	doc := Document{ID: "d1", Content: strings.Repeat("测试句子。", 100)}
+	a, err := ChunkDocument(doc, 128, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ChunkDocument(doc, 128, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a) != len(b) {
+		t.Fatalf("chunk count differs: %d vs %d", len(a), len(b))
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].Content != b[i].Content || a[i].ChunkIndex != b[i].ChunkIndex {
+			t.Fatalf("chunk %d differs", i)
+		}
+	}
+}
+
 func pad3(i int) string {
 	s := "000" + itoa(i)
 	return s[len(s)-3:]
