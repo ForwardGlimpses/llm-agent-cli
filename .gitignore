@@ -10,3 +10,5 @@ bin/
 # Only a 200-line sample is tracked in git.
 datasets/kb-10k/corpus.jsonl
 datasets/kb-10k/queries.jsonl
+datasets/kb-v03/corpus.jsonl
+datasets/kb-v03/queries.jsonl

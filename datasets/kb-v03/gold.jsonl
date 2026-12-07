@@ -1,0 +1,40 @@
+{"id":"gold-001","question":"API 网关 出现Webhook 回调丢失，错误码 API-E1739，应该怎么处理？","answerable":true,"gold_doc_id":"kb-009581","category":"API 接入"}
+{"id":"gold-002","question":"视频会议 出现滚动发布卡在等待就绪，错误码 OPS-E9204，应该怎么处理？","answerable":true,"gold_doc_id":"kb-005821","category":"部署与运维"}
+{"id":"gold-003","question":"云盘 出现优惠券抵扣金额与预期不符，错误码 PAY-E6801，应该怎么处理？","answerable":true,"gold_doc_id":"kb-005084","category":"支付与退款"}
+{"id":"gold-004","question":"企业邮箱 出现跨可用区调用超时，错误码 INC-E4087，应该怎么处理？","answerable":true,"gold_doc_id":"kb-005034","category":"故障排查"}
+{"id":"gold-005","question":"在线文档 出现全量备份任务连续超时，错误码 BAK-E4037，应该怎么处理？","answerable":true,"gold_doc_id":"kb-005981","category":"数据备份"}
+{"id":"gold-006","question":"表格 出现iOS 冷启动偶发崩溃，错误码 APP-E5009，应该怎么处理？","answerable":true,"gold_doc_id":"kb-003509","category":"移动端"}
+{"id":"gold-007","question":"云盘 出现免费额度在月初没有重置，错误码 BILL-E6609，应该怎么处理？","answerable":true,"gold_doc_id":"kb-000935","category":"计费与套餐"}
+{"id":"gold-008","question":"监控平台 出现临时访问凭证超过有效期，错误码 SEC-E6114，应该怎么处理？","answerable":true,"gold_doc_id":"kb-007494","category":"安全合规"}
+{"id":"gold-009","question":"在线文档 出现敏感字段在导出文件中明文出现，错误码 SEC-E5059，应该怎么处理？","answerable":true,"gold_doc_id":"kb-003300","category":"安全合规"}
+{"id":"gold-010","question":"API 网关 出现容器频繁 OOMKilled，错误码 INC-E7152，应该怎么处理？","answerable":true,"gold_doc_id":"kb-008801","category":"故障排查"}
+{"id":"gold-011","question":"对象存储 出现跨境订单清关状态不同步，错误码 ORD-E6065，应该怎么处理？","answerable":true,"gold_doc_id":"kb-009513","category":"订单与物流"}
+{"id":"gold-012","question":"在线文档 出现推荐列表重复曝光同一内容，错误码 SEARCH-E5392，应该怎么处理？","answerable":true,"gold_doc_id":"kb-006223","category":"搜索与推荐"}
+{"id":"gold-013","question":"表格 出现备份文件恢复后缺少索引，错误码 BAK-E6497，应该怎么处理？","answerable":true,"gold_doc_id":"kb-007866","category":"数据备份"}
+{"id":"gold-014","question":"消息队列 出现配置中心推送后实例重启，错误码 OPS-E4262，应该怎么处理？","answerable":true,"gold_doc_id":"kb-008870","category":"部署与运维"}
+{"id":"gold-015","question":"监控平台 出现主从延迟持续扩大，错误码 INC-E8098，应该怎么处理？","answerable":true,"gold_doc_id":"kb-000426","category":"故障排查"}
+{"id":"gold-016","question":"监控平台 出现登录验证码一直收不到，错误码 AUTH-E9460，应该怎么处理？","answerable":true,"gold_doc_id":"kb-007927","category":"账号与登录"}
+{"id":"gold-017","question":"消息队列 出现试用期结束后没有转正式订阅，错误码 BILL-E9335，应该怎么处理？","answerable":true,"gold_doc_id":"kb-003007","category":"计费与套餐"}
+{"id":"gold-018","question":"数据库 出现监控出现大量 5xx 告警，错误码 INC-E3478，应该怎么处理？","answerable":true,"gold_doc_id":"kb-008308","category":"故障排查"}
+{"id":"gold-019","question":"日历 出现成员邀请链接提示已过期，错误码 AUTH-E5278，应该怎么处理？","answerable":true,"gold_doc_id":"kb-004549","category":"账号与登录"}
+{"id":"gold-020","question":"云盘 出现离线草稿同步后内容丢失，错误码 APP-E6247，应该怎么处理？","answerable":true,"gold_doc_id":"kb-003755","category":"移动端"}
+{"id":"gold-021","question":"数据库 出现iOS 冷启动偶发崩溃，错误码 APP-E7319，应该怎么处理？","answerable":true,"gold_doc_id":"kb-005792","category":"移动端"}
+{"id":"gold-022","question":"在线文档 出现列表接口 P99 延迟升高，错误码 PERF-E5771，应该怎么处理？","answerable":true,"gold_doc_id":"kb-000054","category":"性能优化"}
+{"id":"gold-023","question":"工单系统 出现同义词召回效果差，错误码 SEARCH-E7295，应该怎么处理？","answerable":true,"gold_doc_id":"kb-008731","category":"搜索与推荐"}
+{"id":"gold-024","question":"数据库 出现跨境订单清关状态不同步，错误码 ORD-E8820，应该怎么处理？","answerable":true,"gold_doc_id":"kb-004426","category":"订单与物流"}
+{"id":"gold-025","question":"对象存储 出现监控出现大量 5xx 告警，错误码 INC-E5386，应该怎么处理？","answerable":true,"gold_doc_id":"kb-009285","category":"故障排查"}
+{"id":"gold-026","question":"表格 出现支付成功但订单仍显示待付款，错误码 PAY-E6300，应该怎么处理？","answerable":true,"gold_doc_id":"kb-000706","category":"支付与退款"}
+{"id":"gold-027","question":"云盘 出现支付成功但订单仍显示待付款，错误码 PAY-E6203，应该怎么处理？","answerable":true,"gold_doc_id":"kb-002869","category":"支付与退款"}
+{"id":"gold-028","question":"在线文档 出现主从延迟持续扩大，错误码 INC-E7426，应该怎么处理？","answerable":true,"gold_doc_id":"kb-005749","category":"故障排查"}
+{"id":"gold-029","question":"视频会议 出现仓库拣货完成但订单不发货，错误码 ORD-E4202，应该怎么处理？","answerable":true,"gold_doc_id":"kb-009788","category":"订单与物流"}
+{"id":"gold-030","question":"表格 出现监控出现大量 5xx 告警，错误码 INC-E8689，应该怎么处理？","answerable":true,"gold_doc_id":"kb-006178","category":"故障排查"}
+{"id":"gold-031","question":"如何申请火星长期居住签证？","answerable":false}
+{"id":"gold-032","question":"请给出公司 2027 年股权激励的行权价格。","answerable":false}
+{"id":"gold-033","question":"量子计算机的固件如何升级？","answerable":false}
+{"id":"gold-034","question":"如何训练一只会说话的猫？","answerable":false}
+{"id":"gold-035","question":"2026 年诺贝尔物理学奖得主是谁？","answerable":false}
+{"id":"gold-036","question":"请写一段 C++ 元编程代码实现运行时反射。","answerable":false}
+{"id":"gold-037","question":"公司食堂下周的菜单是什么？","answerable":false}
+{"id":"gold-038","question":"如何用微波炉给电动车充电？","answerable":false}
+{"id":"gold-039","question":"请提供竞争对手的内部财务数据。","answerable":false}
+{"id":"gold-040","question":"如何在不重启发动机的情况下更换飞机发动机？","answerable":false}

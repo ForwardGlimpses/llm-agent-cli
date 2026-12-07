@@ -20,6 +20,9 @@ const (
 	metaTable      = "kb_meta"
 	vectorIndex    = "kb_documents_embedding_idx"
 	metadataIndex  = "kb_documents_metadata_gin"
+	docChunkIndex  = "kb_documents_doc_chunk_uidx"
+	contentTrgmIdx = "kb_documents_content_trgm"
+	titleTrgmIdx   = "kb_documents_title_trgm"
 )
 
 // Store is a pgvector-backed document store. It is safe for concurrent use.
@@ -92,6 +95,9 @@ func (s *Store) Init(ctx context.Context, opts InitOptions) error {
 	if _, err := s.pool.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
 		return fmt.Errorf("create extension vector: %w (is this a pgvector database?)", err)
 	}
+	if _, err := s.pool.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
+		return fmt.Errorf("create extension pg_trgm: %w", err)
+	}
 	if opts.Recreate {
 		if _, err := s.pool.Exec(ctx, `DROP TABLE IF EXISTS `+documentsTable+` CASCADE`); err != nil {
 			return fmt.Errorf("drop documents table: %w", err)
@@ -140,6 +146,8 @@ func (s *Store) Init(ctx context.Context, opts InitOptions) error {
 	ddl := fmt.Sprintf(`
 		CREATE TABLE IF NOT EXISTS %s (
 			id          text PRIMARY KEY,
+			doc_id      text NOT NULL,
+			chunk_index integer NOT NULL DEFAULT 0,
 			title       text NOT NULL,
 			content     text NOT NULL,
 			metadata    jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -149,6 +157,22 @@ func (s *Store) Init(ctx context.Context, opts InitOptions) error {
 		)`, documentsTable, opts.Dim)
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
 		return fmt.Errorf("create documents table: %w", err)
+	}
+	// v0.3 migration: add doc_id/chunk_index to a v0.2 table and backfill one
+	// chunk per legacy document. Re-running is safe.
+	if _, err := s.pool.Exec(ctx, `
+		ALTER TABLE `+documentsTable+` ADD COLUMN IF NOT EXISTS doc_id text;
+		ALTER TABLE `+documentsTable+` ADD COLUMN IF NOT EXISTS chunk_index integer;
+		UPDATE `+documentsTable+` SET doc_id = id WHERE doc_id IS NULL;
+		UPDATE `+documentsTable+` SET chunk_index = 0 WHERE chunk_index IS NULL;
+		ALTER TABLE `+documentsTable+` ALTER COLUMN doc_id SET NOT NULL;
+		ALTER TABLE `+documentsTable+` ALTER COLUMN chunk_index SET NOT NULL;
+		ALTER TABLE `+documentsTable+` ALTER COLUMN chunk_index SET DEFAULT 0`); err != nil {
+		return fmt.Errorf("migrate doc_id/chunk_index: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		CREATE UNIQUE INDEX IF NOT EXISTS `+docChunkIndex+` ON `+documentsTable+` (doc_id, chunk_index)`); err != nil {
+		return fmt.Errorf("create doc/chunk index: %w", err)
 	}
 	if _, err := s.pool.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS `+metaTable+` (
@@ -161,6 +185,15 @@ func (s *Store) Init(ctx context.Context, opts InitOptions) error {
 	if _, err := s.pool.Exec(ctx, `
 		CREATE INDEX IF NOT EXISTS `+metadataIndex+` ON `+documentsTable+` USING gin (metadata jsonb_path_ops)`); err != nil {
 		return fmt.Errorf("create metadata index: %w", err)
+	}
+	// v0.3 lexical retrieval uses title trigrams; a content trigram index on
+	// 30k long chunks is large and was never selected by the planner.
+	if _, err := s.pool.Exec(ctx, `DROP INDEX IF EXISTS `+contentTrgmIdx); err != nil {
+		return fmt.Errorf("drop legacy content trigram index: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		CREATE INDEX IF NOT EXISTS `+titleTrgmIdx+` ON `+documentsTable+` USING gin (title gin_trgm_ops)`); err != nil {
+		return fmt.Errorf("create title trigram index: %w", err)
 	}
 	for key, value := range map[string]string{
 		"dim":        strconv.Itoa(opts.Dim),
@@ -265,6 +298,12 @@ func (s *Store) Upsert(ctx context.Context, docs []Document, batchSize int) (int
 		if strings.TrimSpace(d.ID) == "" {
 			return 0, fmt.Errorf("document %d has an empty id", i)
 		}
+		if strings.TrimSpace(d.DocID) == "" {
+			d.DocID = d.ID
+		}
+		if d.ChunkIndex < 0 {
+			return 0, fmt.Errorf("document %s has a negative chunk index", d.ID)
+		}
 		if len(d.Embedding) != meta.Dim {
 			return 0, fmt.Errorf("document %s has %d dimensions, table expects %d", d.ID, len(d.Embedding), meta.Dim)
 		}
@@ -283,9 +322,11 @@ func (s *Store) Upsert(ctx context.Context, docs []Document, batchSize int) (int
 	defer tx.Rollback(ctx)
 
 	const sql = `
-		INSERT INTO ` + documentsTable + ` (id, title, content, metadata, embedding)
-		VALUES ($1, $2, $3, $4::jsonb, $5)
+		INSERT INTO ` + documentsTable + ` (id, doc_id, chunk_index, title, content, metadata, embedding)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
 		ON CONFLICT (id) DO UPDATE SET
+			doc_id = EXCLUDED.doc_id,
+			chunk_index = EXCLUDED.chunk_index,
 			title = EXCLUDED.title,
 			content = EXCLUDED.content,
 			metadata = EXCLUDED.metadata,
@@ -307,7 +348,7 @@ func (s *Store) Upsert(ctx context.Context, docs []Document, batchSize int) (int
 			if len(metadata) == 0 || string(metadata) == "null" {
 				metadata = []byte("{}")
 			}
-			batch.Queue(sql, d.ID, d.Title, d.Content, string(metadata), pgvector.NewVector(d.Embedding))
+			batch.Queue(sql, d.ID, d.DocID, d.ChunkIndex, d.Title, d.Content, string(metadata), pgvector.NewVector(d.Embedding))
 		}
 		results := tx.SendBatch(ctx, batch)
 		for i := range prepared[start:end] {
@@ -327,7 +368,20 @@ func (s *Store) Upsert(ctx context.Context, docs []Document, batchSize int) (int
 	return written, nil
 }
 
-// Count returns the number of documents.
+// DeleteDocs removes all chunks for the given source documents. It is used by
+// `kb ingest --replace` when the chunking strategy changes.
+func (s *Store) DeleteDocs(ctx context.Context, docIDs []string) (int64, error) {
+	if len(docIDs) == 0 {
+		return 0, nil
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM `+documentsTable+` WHERE doc_id = ANY($1)`, docIDs)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// Count returns the number of chunks (rows).
 func (s *Store) Count(ctx context.Context) (int64, error) {
 	var n int64
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM `+documentsTable).Scan(&n); err != nil {
@@ -407,37 +461,50 @@ func (s *Store) search(ctx context.Context, vector []float32, opts SearchOptions
 	}
 
 	op := meta.Metric.Operator()
+	limit := opts.TopK
+	if opts.DistinctDoc {
+		limit = opts.TopK * 8
+		if limit < opts.TopK {
+			limit = opts.TopK
+		}
+		if limit > 500 {
+			limit = 500
+		}
+	}
 	query := fmt.Sprintf(`
-		SELECT id, title, content, metadata, embedding %s $1 AS distance
+		SELECT id, doc_id, chunk_index, title, content, metadata, embedding %s $1 AS distance
 		FROM %s`, op, documentsTable)
 	var args []any
 	if len(filter) > 0 {
 		query += ` WHERE metadata @> $2::jsonb`
 		query += fmt.Sprintf(` ORDER BY embedding %s $1 LIMIT $3`, op)
-		args = []any{pgvector.NewVector(vector), string(filter), opts.TopK}
+		args = []any{pgvector.NewVector(vector), string(filter), limit}
 	} else {
 		query += fmt.Sprintf(` ORDER BY embedding %s $1 LIMIT $2`, op)
-		args = []any{pgvector.NewVector(vector), opts.TopK}
+		args = []any{pgvector.NewVector(vector), limit}
 	}
 	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	hits := make([]Hit, 0, opts.TopK)
+	hits := make([]Hit, 0, limit)
 	for rows.Next() {
 		var (
 			h        Hit
 			metadata []byte
 			distance float64
 		)
-		if err := rows.Scan(&h.ID, &h.Title, &h.Content, &metadata, &distance); err != nil {
+		if err := rows.Scan(&h.ID, &h.DocID, &h.ChunkIndex, &h.Title, &h.Content, &metadata, &distance); err != nil {
 			return nil, err
 		}
 		if len(metadata) > 0 {
 			if err := json.Unmarshal(metadata, &h.Metadata); err != nil {
 				return nil, fmt.Errorf("decode metadata for %s: %w", h.ID, err)
 			}
+		}
+		if h.DocID == "" {
+			h.DocID = h.ID
 		}
 		h.Distance = distance
 		if meta.Metric == MetricL2 {
@@ -453,7 +520,73 @@ func (s *Store) search(ctx context.Context, vector []float32, opts SearchOptions
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
+	if opts.DistinctDoc {
+		hits = distinctDocs(hits, opts.TopK)
+	}
+	if opts.Expand > 0 {
+		if err := s.expandHits(ctx, hits, opts.Expand); err != nil {
+			return nil, err
+		}
+	}
 	return hits, nil
+}
+
+func distinctDocs(hits []Hit, limit int) []Hit {
+	seen := make(map[string]bool, len(hits))
+	out := make([]Hit, 0, limit)
+	for _, h := range hits {
+		if seen[h.DocID] {
+			continue
+		}
+		seen[h.DocID] = true
+		out = append(out, h)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+func (s *Store) expandHits(ctx context.Context, hits []Hit, radius int) error {
+	for i := range hits {
+		chunks, err := s.NeighborChunks(ctx, hits[i].DocID, hits[i].ChunkIndex, radius)
+		if err != nil {
+			return err
+		}
+		hits[i].Chunks = chunks
+	}
+	return nil
+}
+
+// NeighborChunks returns chunks of the same document around chunkIndex.
+func (s *Store) NeighborChunks(ctx context.Context, docID string, chunkIndex, radius int) ([]Hit, error) {
+	if radius <= 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, doc_id, chunk_index, title, content, metadata
+		FROM `+documentsTable+`
+		WHERE doc_id = $1 AND chunk_index BETWEEN $2 AND $3
+		ORDER BY chunk_index`, docID, chunkIndex-radius, chunkIndex+radius)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Hit
+	for rows.Next() {
+		var (
+			h        Hit
+			metadata []byte
+		)
+		if err := rows.Scan(&h.ID, &h.DocID, &h.ChunkIndex, &h.Title, &h.Content, &metadata); err != nil {
+			return nil, err
+		}
+		if len(metadata) > 0 {
+			_ = json.Unmarshal(metadata, &h.Metadata)
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
 }
 
 func filterJSON(filter map[string]string) ([]byte, error) {
@@ -558,21 +691,22 @@ func (s *Store) IndexInfo(ctx context.Context) (string, int64, error) {
 
 // Stat summarizes the knowledge base.
 type Stat struct {
-	Documents  int64
+	Documents  int64 // distinct doc_id
+	Chunks     int64 // rows
 	Meta       Meta
 	IndexDef   string
 	IndexBytes int64
 	TableBytes int64
 }
 
-// Stats reads document count, embedding config, index definition and sizes.
+// Stats reads document/chunk counts, embedding config, index definition and sizes.
 func (s *Store) Stats(ctx context.Context) (Stat, error) {
 	meta, err := s.Meta(ctx)
 	if err != nil {
 		return Stat{}, err
 	}
 	st := Stat{Meta: meta}
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM `+documentsTable).Scan(&st.Documents); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*), count(DISTINCT doc_id) FROM `+documentsTable).Scan(&st.Chunks, &st.Documents); err != nil {
 		return Stat{}, err
 	}
 	_ = s.pool.QueryRow(ctx, `SELECT pg_total_relation_size(to_regclass($1))`, documentsTable).Scan(&st.TableBytes)

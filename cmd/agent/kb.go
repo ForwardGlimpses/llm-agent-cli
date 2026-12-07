@@ -186,12 +186,18 @@ func kbGen(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	n := fs.Int("n", 10000, "生成文档数")
 	queries := fs.Int("queries", 300, "生成查询数")
 	seed := fs.Int64("seed", 42, "随机种子（结果可复现）")
+	profile := fs.String("profile", "short", "语料形态：short（v0.2 兼容）| long（v0.3 切片评测）")
+	gold := fs.Int("gold", 40, "生成标金查询数量（30 可答 + 10 不可答；0 关闭）")
 	out := fs.String("out", filepath.Join("datasets", "kb-10k"), "输出目录")
 	if code := parseKBFlags(fs, args, stderr); code >= 0 {
 		return code
 	}
+	if *profile != "short" && *profile != "long" {
+		fmt.Fprintln(stderr, "参数错误：--profile 必须是 short 或 long")
+		return 2
+	}
 	start := time.Now()
-	docs, qs, err := kb.GenerateCorpus(*seed, *n, *queries)
+	docs, qs, err := kb.GenerateCorpusProfile(*seed, *n, *queries, *profile == "long")
 	if err != nil {
 		fmt.Fprintf(stderr, "生成失败：%v\n", err)
 		return 1
@@ -210,7 +216,15 @@ func kbGen(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "写入 %s 失败：%v\n", queriesPath, err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "[gen] %d docs · %d queries · seed=%d · %s\n", len(docs), len(qs), *seed, time.Since(start).Round(time.Millisecond))
+	if *gold > 0 {
+		goldPath := filepath.Join(*out, "gold.jsonl")
+		if err := writeJSONL(goldPath, kb.GenerateGold(docs, *seed, *gold)); err != nil {
+			fmt.Fprintf(stderr, "写入 %s 失败：%v\n", goldPath, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "      %s\n", goldPath)
+	}
+	fmt.Fprintf(stdout, "[gen] %d docs · %d queries · seed=%d · profile=%s · %s\n", len(docs), len(qs), *seed, *profile, time.Since(start).Round(time.Millisecond))
 	fmt.Fprintf(stdout, "      %s\n      %s\n", corpusPath, queriesPath)
 	return 0
 }
@@ -297,6 +311,9 @@ func kbIngest(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	dsn := fs.String("dsn", defaultDSN(), "PostgreSQL DSN")
 	file := fs.String("file", filepath.Join("datasets", "kb-10k", "corpus.jsonl"), "JSONL 语料路径")
 	batch := fs.Int("batch", 256, "每批 upsert 行数")
+	chunkSize := fs.Int("chunk", 512, "切片大小（字符/rune，0 表示整篇入库，保留 v0.2 行为）")
+	overlap := fs.Int("overlap", 64, "切片重叠字符数")
+	replace := fs.Bool("replace", false, "先删除这些 doc_id 的旧切片，再写入（切换切片策略时使用）")
 	buildIndex := fs.String("build-index", "hnsw", "入库后建索引：hnsw|ivfflat|none")
 	m := fs.Int("m", 16, "HNSW m")
 	efc := fs.Int("ef-construction", 64, "HNSW ef_construction")
@@ -305,6 +322,10 @@ func kbIngest(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	addEmbedFlags(fs, &embFlags)
 	if code := parseKBFlags(fs, args, stderr); code >= 0 {
 		return code
+	}
+	if *chunkSize < 0 || *overlap < 0 || (*chunkSize > 0 && *overlap >= *chunkSize) {
+		fmt.Fprintln(stderr, "参数错误：--chunk 必须 >=0，--overlap 必须 >=0 且小于 --chunk")
+		return 2
 	}
 	docs, err := readJSONL[kb.Document](*file)
 	if err != nil {
@@ -315,6 +336,16 @@ func kbIngest(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "语料为空")
 		return 1
 	}
+	docIDs := make([]string, 0, len(docs))
+	for _, d := range docs {
+		docIDs = append(docIDs, d.ID)
+	}
+	chunks, err := kb.ChunkDocuments(docs, *chunkSize, *overlap)
+	if err != nil {
+		fmt.Fprintf(stderr, "切片失败：%v\n", err)
+		return 1
+	}
+	docs = chunks
 	store, err := openKB(ctx, *dsn)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
@@ -330,8 +361,16 @@ func kbIngest(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "[ingest] %d docs · embed=%s/%s · %d dims · metric=%s\n",
-		len(docs), emb.Provider(), emb.Model(), emb.Dimension(), meta.Metric)
+	if *replace {
+		deleted, err := store.DeleteDocs(ctx, docIDs)
+		if err != nil {
+			fmt.Fprintf(stderr, "清理旧切片失败：%v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stderr, "  [replace] deleted %d old chunks\n", deleted)
+	}
+	fmt.Fprintf(stdout, "[ingest] %d docs → %d chunks (chunk=%d overlap=%d) · embed=%s/%s · %d dims · metric=%s\n",
+		len(docIDs), len(docs), *chunkSize, *overlap, emb.Provider(), emb.Model(), emb.Dimension(), meta.Metric)
 
 	start := time.Now()
 	// Embed in chunks to bound memory and show progress on slow API models.
@@ -449,6 +488,7 @@ func kbStats(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "documents : %d\n", st.Documents)
+	fmt.Fprintf(stdout, "chunks    : %d\n", st.Chunks)
 	fmt.Fprintf(stdout, "embedding : %s/%s · %d dims · metric=%s · normalized=%v\n",
 		orDash(st.Meta.Provider), orDash(st.Meta.Model), st.Meta.Dim, st.Meta.Metric, st.Meta.Normalized)
 	fmt.Fprintf(stdout, "table     : %s\n", humanBytes(st.TableBytes))

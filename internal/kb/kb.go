@@ -57,24 +57,62 @@ func (m Metric) String() string { return string(m) }
 
 // Document is one row of the knowledge base. Embedding is not part of the
 // JSONL corpus format; it is filled in by an Embedder during ingestion.
+//
+// v0.3 stores chunks, not whole documents: ID is the chunk primary key
+// ("docID#003"), DocID points at the source document and ChunkIndex is its
+// position. For legacy 1-row-per-document ingestion both equal ID and 0.
 type Document struct {
-	ID        string         `json:"id"`
-	Title     string         `json:"title"`
-	Content   string         `json:"content"`
-	Metadata  map[string]any `json:"metadata,omitempty"`
-	Embedding []float32      `json:"-"`
+	ID         string         `json:"id"`
+	DocID      string         `json:"doc_id,omitempty"`
+	ChunkIndex int            `json:"chunk_index"`
+	Title      string         `json:"title"`
+	Content    string         `json:"content"`
+	Metadata   map[string]any `json:"metadata,omitempty"`
+	Embedding  []float32      `json:"-"`
 }
 
-// Hit is one search result.
+// Hit is one search result (one chunk). Chunks is populated by neighbor
+// expansion and contains the surrounding chunks of the same document.
 type Hit struct {
-	ID       string         `json:"id"`
-	Title    string         `json:"title"`
-	Content  string         `json:"content"`
-	Metadata map[string]any `json:"metadata,omitempty"`
-	Distance float64        `json:"distance"`
+	ID         string         `json:"id"`
+	DocID      string         `json:"doc_id"`
+	ChunkIndex int            `json:"chunk_index"`
+	Title      string         `json:"title"`
+	Content    string         `json:"content"`
+	Metadata   map[string]any `json:"metadata,omitempty"`
+	Distance   float64        `json:"distance"`
 	// Score is cosine similarity for MetricCosine (1 - distance). For L2 it is
 	// 1 / (1 + distance), a monotonic convenience value, not a true similarity.
 	Score float64 `json:"score"`
+	// Lexical is the pg_trgm similarity, set by hybrid retrieval.
+	Lexical float64 `json:"lexical,omitempty"`
+	// RRF is the reciprocal-rank-fusion score, set by hybrid retrieval.
+	RRF float64 `json:"rrf,omitempty"`
+	// Chunks holds the expanded neighbor chunks (including this chunk).
+	Chunks []Hit `json:"chunks,omitempty"`
+}
+
+// RetrievalMode selects vector-only or hybrid retrieval.
+type RetrievalMode string
+
+const (
+	ModeVector       RetrievalMode = "vector"
+	ModeHybrid       RetrievalMode = "hybrid"
+	ModeHybridRerank RetrievalMode = "hybrid_rerank"
+)
+
+// ParseRetrievalMode validates a CLI mode.
+func ParseRetrievalMode(s string) (RetrievalMode, error) {
+	switch RetrievalMode(strings.ToLower(strings.TrimSpace(s))) {
+	case "", ModeVector:
+		return ModeVector, nil
+	case ModeHybrid:
+		return ModeHybrid, nil
+	case ModeHybridRerank, "hybrid-rerank", "rerank":
+		return ModeHybridRerank, nil
+	default:
+		return "", fmt.Errorf("unknown retrieval mode %q (want vector, hybrid or hybrid_rerank)", s)
+	}
 }
 
 // SearchOptions controls one query.
@@ -90,6 +128,16 @@ type SearchOptions struct {
 	// IterativeScan is "off", "relaxed_order" or "strict_order". It lets
 	// pgvector keep scanning when a metadata filter removes candidates.
 	IterativeScan string
+	// Mode selects vector-only or hybrid retrieval.
+	Mode RetrievalMode
+	// Candidates is the size of each recall list before RRF/rerank (default 50).
+	Candidates int
+	// Rerank enables the lightweight heuristic reranker after RRF.
+	Rerank bool
+	// Expand > 0 attaches that many neighboring chunks on each side.
+	Expand int
+	// DistinctDoc keeps only the best chunk per source document.
+	DistinctDoc bool
 }
 
 func (o SearchOptions) withDefaults() SearchOptions {
@@ -98,6 +146,18 @@ func (o SearchOptions) withDefaults() SearchOptions {
 	}
 	if o.TopK > 1000 {
 		o.TopK = 1000
+	}
+	if o.Candidates <= 0 {
+		o.Candidates = 50
+	}
+	if o.Candidates > 500 {
+		o.Candidates = 500
+	}
+	if o.Expand < 0 {
+		o.Expand = 0
+	}
+	if o.Expand > 5 {
+		o.Expand = 5
 	}
 	return o
 }
@@ -189,4 +249,20 @@ type Embedder interface {
 // tests).
 type Searcher interface {
 	Search(ctx context.Context, vector []float32, opts SearchOptions) ([]Hit, error)
+}
+
+// RetrievalStats records where time went inside one hybrid query.
+type RetrievalStats struct {
+	Mode              RetrievalMode `json:"mode"`
+	VectorCandidates  int           `json:"vector_candidates"`
+	LexicalCandidates int           `json:"lexical_candidates"`
+	Fused             int           `json:"fused"`
+	VectorMS          float64       `json:"vector_ms"`
+	LexicalMS         float64       `json:"lexical_ms"`
+	RerankMS          float64       `json:"rerank_ms"`
+}
+
+// Retriever is the hybrid-retrieval interface used by the RAG tool.
+type Retriever interface {
+	Retrieve(ctx context.Context, queryText string, vector []float32, opts SearchOptions) ([]Hit, RetrievalStats, error)
 }

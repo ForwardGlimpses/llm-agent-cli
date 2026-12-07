@@ -115,6 +115,13 @@ var corpusDurations = []string{"5 分钟", "10 分钟", "30 分钟"}
 // license-free, reproducible, and contains unique error codes and ticket IDs so
 // that exact kNN has an unambiguous answer.
 func GenerateCorpus(seed int64, n, nQueries int) ([]Document, []EvalQuery, error) {
+	return GenerateCorpusProfile(seed, n, nQueries, false)
+}
+
+// GenerateCorpusProfile is GenerateCorpus with an optional long-form profile.
+// The v0.3 chunking benchmark needs documents longer than 1024 runes, so long
+// mode appends structured incident sections to every document.
+func GenerateCorpusProfile(seed int64, n, nQueries int, long bool) ([]Document, []EvalQuery, error) {
 	if n <= 0 {
 		return nil, nil, fmt.Errorf("corpus size must be positive")
 	}
@@ -150,6 +157,15 @@ func GenerateCorpus(seed int64, n, nQueries int) ([]Document, []EvalQuery, error
 			"action": action, "code": code, "ticket": ticket,
 			"log": logID, "category": cat.Name,
 		})
+		if long {
+			content = renderLongDoc(content, map[string]string{
+				"product": product, "region": region, "version": version,
+				"team": team, "metric": metric, "severity": severity,
+				"duration": duration, "symptom": symptom, "cause": cause,
+				"action": action, "code": code, "ticket": ticket,
+				"log": logID, "category": cat.Name,
+			})
+		}
 		docs = append(docs, Document{
 			ID:      id,
 			Title:   title,
@@ -261,4 +277,28 @@ func renderDoc(template int, v map[string]string) string {
 			v["ticket"], v["product"], v["severity"], v["symptom"], v["code"], v["cause"],
 			v["action"], v["metric"], v["team"], v["log"])
 	}
+}
+
+// renderLongDoc appends structured incident sections so chunk sizes of
+// 256/512/1024 runes produce different numbers of chunks.
+func renderLongDoc(base string, v map[string]string) string {
+	sections := []string{
+		fmt.Sprintf("影响范围：%s 产品 %s 版本，主要影响%s区域的共享集群与专属集群。监控显示 %s 在告警窗口内持续异常，部分租户的请求成功率下降，重试流量抬高了入口网关的连接数。",
+			v["product"], v["version"], v["region"], v["metric"]),
+		fmt.Sprintf("时间线：T0 收到 %s 告警；T+3 分钟确认 %s；T+8 分钟完成初步止损；T+%s 指标恢复到基线。值班记录、工单 %s 与日志 %s 已关联到同一事件。",
+			v["severity"], v["symptom"], v["duration"], v["ticket"], v["log"]),
+		fmt.Sprintf("排查过程：先检查入口流量、依赖健康度和最近变更，再对比同产品其他地域。通过采样日志 %s 定位到 %s 相关调用链，排除了网络抖动、容量不足和上游限流三类常见误判。",
+			v["log"], v["code"]),
+		fmt.Sprintf("根因分析：%s。该问题在特定并发与重试组合下更容易出现，单次请求很难复现；历史工单中同类错误码 %s 也指向相同模块。", v["cause"], v["code"]),
+		fmt.Sprintf("处置步骤：第一步，%s；第二步，保留现场日志与关键指标快照；第三步，按产品灰度节奏恢复流量，并观察 %s 是否稳定。若 10 分钟内仍异常，升级至%s。",
+			v["action"], v["metric"], v["team"]),
+		fmt.Sprintf("验证方式：用只读流量回放验证核心链路，检查 %s 的 P50/P95、错误率和队列积压；同时核对业务侧的订单、支付或回调补偿是否追平，确认没有静默丢失。", v["metric"]),
+		fmt.Sprintf("回滚与兜底：如果灰度阶段指标再次恶化，立即回滚到上一个稳定版本 %s，并关闭新特性开关；对已经失败的事件通过补偿任务重放，避免用户侧重复操作。", v["version"]),
+		fmt.Sprintf("预防措施：为该场景补充告警阈值、压测用例和变更检查项；把错误码 %s 加入排障手册，并在发布前验证监控面板、日志采集与回滚脚本都可用。", v["code"]),
+		fmt.Sprintf("容量评估：按当前峰值流量与重试系数估算，%s 集群还需要预留 30%% 的突发容量；若短期内无法扩容，应先限制非核心租户的并发，并准备降级开关。", v["region"]),
+		fmt.Sprintf("沟通记录：值班同学在 %s 内同步了影响范围、临时方案和下一次更新时间；对受影响租户发出公告，并约定复盘会议，跟踪 %s 的修复与验证结果。", v["duration"], v["ticket"]),
+		fmt.Sprintf("关联信息：工单 %s，日志 %s，类别 %s，严重级别 %s，负责团队 %s。复盘结论应在本周内同步到知识库，并关联到后续的容量规划与稳定性专项。",
+			v["ticket"], v["log"], v["category"], v["severity"], v["team"]),
+	}
+	return base + "\n\n" + strings.Join(sections, "\n\n")
 }
