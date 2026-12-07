@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agentcli/internal/tools"
 )
 
 func sseHandler(t *testing.T, content string) http.Handler {
@@ -41,6 +44,73 @@ func sseHandler(t *testing.T, content string) http.Handler {
 		fmt.Fprint(w, "data: [DONE]\n\n")
 		fl.Flush()
 	})
+}
+
+func TestRunKBGen(t *testing.T) {
+	dir := t.TempDir()
+	var out, diag bytes.Buffer
+	code := run([]string{"kb", "gen", "--n", "25", "--queries", "5", "--out", dir}, strings.NewReader(""), &out, &diag)
+	if code != 0 {
+		t.Fatalf("exit = %d; stderr=%s", code, diag.String())
+	}
+	corpus, err := os.ReadFile(filepath.Join(dir, "corpus.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	queries, err := os.ReadFile(filepath.Join(dir, "queries.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Count(strings.TrimSpace(string(corpus)), "\n") + 1; lines != 25 {
+		t.Fatalf("corpus lines = %d, want 25", lines)
+	}
+	if lines := strings.Count(strings.TrimSpace(string(queries)), "\n") + 1; lines != 5 {
+		t.Fatalf("query lines = %d, want 5", lines)
+	}
+	if !strings.Contains(out.String(), "25 docs") {
+		t.Fatalf("stdout = %q", out.String())
+	}
+}
+
+func TestRunKBUnknownCommand(t *testing.T) {
+	var out, diag bytes.Buffer
+	code := run([]string{"kb", "nope"}, strings.NewReader(""), &out, &diag)
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+	if !strings.Contains(diag.String(), "未知 kb 子命令") {
+		t.Fatalf("stderr = %q", diag.String())
+	}
+}
+
+func TestBuildRegistryIncludesOptionalTool(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.toolsList = "calculator"
+	optional := &tools.Tool{
+		Name:        "knowledge_search",
+		Description: "test",
+		Parameters:  tools.ObjectSchema(nil),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			return "ok", nil
+		},
+	}
+	reg, err := buildRegistry(cfg, optional)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := reg.Names()
+	want := map[string]bool{"calculator": true, "knowledge_search": true}
+	for _, name := range names {
+		delete(want, name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("registry names = %v, missing %v", names, want)
+	}
+	bad := defaultConfig()
+	bad.toolsList = "missing_tool"
+	if _, err := buildRegistry(bad); err == nil {
+		t.Fatal("unknown tool in --tools should fail")
+	}
 }
 
 func TestRunStreamsAnswerAndPrintsUsage(t *testing.T) {

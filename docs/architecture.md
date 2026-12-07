@@ -29,10 +29,13 @@ D:\agent
 │   ├── tools/                    # 工具注册表 + 三个内置工具
 │   ├── schema/                   # JSON Schema 子集 + JSON 提取
 │   ├── usage/                    # token 汇总 + 价格表 + 费用
+│   ├── kb/                       # pgvector：存储、embedding、eval/sweep
 │   └── version/                  # 版本元数据（ldflags 注入）
+├── datasets/kb-10k/              # 1 万条合成语料 + 300 条查询
 ├── schema/person.schema.json
 ├── scripts/demo.ps1
-├── docs/                         # 本文与三张图
+├── scripts/kb-demo.ps1
+├── docs/                         # 本文、向量库文档、基准数据与三张图
 ├── .github/workflows/ci.yml
 ├── CHANGELOG.md
 ├── go.mod / go.sum
@@ -47,6 +50,7 @@ cmd/agent
    │         ├──> internal/tools
    │         ├──> internal/schema
    │         └──> internal/usage ──> internal/llm（只复用 Tokens 类型）
+   ├──> internal/kb ──> pgx / pgvector-go ──> PostgreSQL
    ├──> internal/usage（渲染费用）
    └──> internal/version（版本元数据）
 ```
@@ -59,7 +63,7 @@ cmd/agent
 | --- | --- | --- | --- |
 | 入口 | `cmd/agent` | 参数、环境变量、REPL、渲染、Ctrl+C、退出码 | 消息协议、重试 |
 | 编排 | `internal/agent` | 维护 messages、工具循环、repair、Turn 统计 | HTTP、SSE 解析 |
-| 能力 | `tools` / `schema` / `usage` | 工具执行、Schema 校验、计费 | 模型调用 |
+| 能力 | `tools` / `schema` / `usage` / `kb` | 工具执行、Schema 校验、计费、向量检索与评测 | 模型调用 |
 | 传输 | `internal/llm` | 请求、SSE 累积、重试、超时、错误分类 | 工具业务、对话历史 |
 | 外部 | OpenAI 兼容 API / `mockllm` | 生成 token、返回 tool_calls | 本地工具执行 |
 

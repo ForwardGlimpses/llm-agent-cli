@@ -38,6 +38,14 @@ type config struct {
 	workdir       string
 	maxToolOutput int
 
+	kbDSN        string
+	kbEmbed      string
+	kbEmbedURL   string
+	kbEmbedKey   string
+	kbEmbedModel string
+	kbDim        int
+	kbEfSearch   int
+
 	showReasoning bool
 	verbose       bool
 	quiet         bool
@@ -71,6 +79,12 @@ func defaultConfig() config {
 		toolsList:     "get_current_time,calculator,read_file",
 		workdir:       ".",
 		maxToolOutput: 8000,
+		kbDSN:         envOr("KB_DSN", "AGENT_KB_DSN"),
+		kbEmbed:       envOr("KB_EMBED"),
+		kbEmbedURL:    envOr("KB_EMBED_BASE_URL"),
+		kbEmbedKey:    envOr("KB_EMBED_API_KEY", "OPENAI_API_KEY"),
+		kbEmbedModel:  envOr("KB_EMBED_MODEL"),
+		kbEfSearch:    40,
 		showReasoning: false,
 		colorMode:     "auto",
 		schemaName:    "response",
@@ -106,6 +120,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 0
 		case "tools":
 			return listTools(stdout, stderr)
+		case "kb":
+			return runKB(args[1:], stdout, stderr)
 		case "ask":
 			askMode = true
 			args = args[1:]
@@ -154,6 +170,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "启动失败：%v\n", err)
 		return 2
 	}
+	defer app.Close()
 
 	if strings.TrimSpace(question) != "" {
 		return app.runSingle(question)
@@ -180,6 +197,13 @@ func registerFlags(fs *flag.FlagSet, cfg *config, apiKeyFlag *string) {
 	fs.BoolVar(&cfg.noTools, "no-tools", false, "禁用所有工具")
 	fs.StringVar(&cfg.workdir, "workdir", cfg.workdir, "read_file 工具的根目录")
 	fs.IntVar(&cfg.maxToolOutput, "max-tool-output", cfg.maxToolOutput, "单个工具结果的最大字符数")
+	fs.StringVar(&cfg.kbDSN, "kb-dsn", cfg.kbDSN, "启用 knowledge_search 工具的 pgvector DSN（默认取 KB_DSN）")
+	fs.StringVar(&cfg.kbEmbed, "kb-embed", cfg.kbEmbed, "knowledge_search 的 embedding provider：hash|openai|ollama")
+	fs.StringVar(&cfg.kbEmbedURL, "kb-embed-base-url", cfg.kbEmbedURL, "knowledge_search 的 embedding API 根地址")
+	fs.StringVar(&cfg.kbEmbedKey, "kb-embed-api-key", cfg.kbEmbedKey, "knowledge_search 的 embedding API Key")
+	fs.StringVar(&cfg.kbEmbedModel, "kb-embed-model", cfg.kbEmbedModel, "knowledge_search 的 embedding 模型")
+	fs.IntVar(&cfg.kbDim, "kb-dim", cfg.kbDim, "knowledge_search 的向量维度（0 表示按表记录）")
+	fs.IntVar(&cfg.kbEfSearch, "kb-ef-search", cfg.kbEfSearch, "knowledge_search 的 HNSW ef_search")
 	fs.BoolVar(&cfg.showReasoning, "show-reasoning", false, "显示 reasoning_content（DeepSeek reasoner）")
 	fs.BoolVar(&cfg.verbose, "verbose", false, "打印每个请求的 token / 重试 / 耗时明细")
 	fs.BoolVar(&cfg.quiet, "quiet", false, "隐藏工具与重试提示（保留 turn 统计）")
@@ -226,6 +250,7 @@ func printUsage(w io.Writer) {
   agent ask [flags] "问题"     同上
   agent [flags]                进入交互式 REPL
   agent tools                  列出内置工具
+  agent kb <command>           pgvector 知识库（gen/init/ingest/search/eval/sweep）
   agent version                版本
   agent help                   帮助
 
@@ -263,7 +288,11 @@ func printUsage(w io.Writer) {
 }
 
 func listTools(stdout, stderr io.Writer) int {
-	reg, err := buildRegistry(defaultConfig())
+	cfg := defaultConfig()
+	helper := &app{cfg: cfg, diag: stderr}
+	extra := helper.openKnowledge()
+	defer helper.Close()
+	reg, err := buildRegistry(cfg, extra...)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2

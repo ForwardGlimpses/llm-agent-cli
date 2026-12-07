@@ -11,9 +11,37 @@ marked **Breaking** below.
 
 ### Planned
 
-- Config file and model profiles (`v0.2`)
-- Context budget and history compaction (`v0.3`)
-- Parallel tool calls and tool approval (`v0.4`)
+- Config file and model profiles
+- Context budget and history compaction
+- Parallel tool calls and tool approval
+
+## [0.2.0] - 2026-11-09
+
+### Added
+
+- pgvector-backed knowledge base (`internal/kb`): `kb_documents` schema, JSONB
+  metadata with a GIN index, L2 normalisation, batch `INSERT ... ON CONFLICT`
+  upsert, and a `kb_meta` record that refuses to mix embedding models or
+  dimensions in one table.
+- `agent kb` commands: `gen`, `init`, `ingest`, `search`, `eval`, `sweep`,
+  `index`, `stats`.
+- Embedding providers behind one interface: offline `local-hash-v2`,
+  OpenAI-compatible `text-embedding-3-small`, and local `bge-m3` via Ollama;
+  batching, retries and dimension validation included.
+- cosine/L2 search with HNSW (`m`, `ef_construction`, `ef_search`) and IVFFlat
+  (`lists`, `probes`) index management, metadata filters, and pgvector 0.8
+  iterative scans.
+- Reproducible retrieval benchmark: 10,000 synthetic support documents, 300
+  labelled queries, exact-kNN ground truth, `recall@5` / `MRR@10` / `Hit@5`,
+  latency percentiles, CSV and Markdown sweep output.
+- `knowledge_search` agent tool, enabled automatically when `--kb-dsn` or
+  `KB_DSN` is set.
+- `scripts/kb-demo.ps1` and benchmark documentation under `docs/benchmarks/`.
+
+### Changed
+
+- Go requirement raised to 1.25 to match `pgx/v5` and `pgvector-go`.
+- Version bumped to `0.2.0`.
 
 ## [0.1.0] - 2026-11-08
 

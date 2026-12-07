@@ -16,6 +16,7 @@ import (
 	"github.com/openai/openai-go/shared"
 
 	"agentcli/internal/agent"
+	"agentcli/internal/kb"
 	"agentcli/internal/llm"
 	"agentcli/internal/schema"
 	"agentcli/internal/tools"
@@ -34,6 +35,7 @@ type app struct {
 	schema   *schema.Schema
 	format   *openai.ChatCompletionNewParamsResponseFormatUnion
 	agent    *agent.Agent
+	kbStore  *kb.Store
 
 	price   usage.Price
 	priceOK bool
@@ -52,8 +54,10 @@ func newApp(cfg config, out, diag io.Writer) (*app, error) {
 		a.schema = s
 	}
 
-	reg, err := buildRegistry(cfg)
+	extra := a.openKnowledge()
+	reg, err := buildRegistry(cfg, extra...)
 	if err != nil {
+		a.Close()
 		return nil, err
 	}
 	a.registry = reg
@@ -86,7 +90,7 @@ func newApp(cfg config, out, diag io.Writer) (*app, error) {
 	return a, nil
 }
 
-func buildRegistry(cfg config) (*tools.Registry, error) {
+func buildRegistry(cfg config, extra ...*tools.Tool) (*tools.Registry, error) {
 	if cfg.noTools {
 		return nil, nil
 	}
@@ -100,9 +104,16 @@ func buildRegistry(cfg config) (*tools.Registry, error) {
 	reg := tools.NewRegistry(cfg.maxToolOutput)
 	found := map[string]bool{}
 	available := []string{}
-	for _, t := range tools.Builtins(cfg.workdir) {
+	all := append(tools.Builtins(cfg.workdir), extra...)
+	// Optional tools (knowledge_search) are enabled by their own config, not
+	// by --tools, so a stock tool list does not have to know about them.
+	optional := make(map[string]bool, len(extra))
+	for _, t := range extra {
+		optional[t.Name] = true
+	}
+	for _, t := range all {
 		available = append(available, t.Name)
-		if len(wanted) > 0 && !wanted[t.Name] {
+		if len(wanted) > 0 && !wanted[t.Name] && !optional[t.Name] {
 			continue
 		}
 		if err := reg.Add(t); err != nil {
@@ -116,6 +127,44 @@ func buildRegistry(cfg config) (*tools.Registry, error) {
 		}
 	}
 	return reg, nil
+}
+
+// openKnowledge opens the optional pgvector knowledge base and returns the
+// knowledge_search tool. Configuration problems are reported as a warning and
+// disable the tool instead of making the whole chat unusable.
+func (a *app) openKnowledge() []*tools.Tool {
+	if a.cfg.noTools || strings.TrimSpace(a.cfg.kbDSN) == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	store, err := kb.Open(ctx, a.cfg.kbDSN)
+	if err != nil {
+		fmt.Fprintf(a.diag, "[warn] knowledge_search 未启用：%v\n", err)
+		return nil
+	}
+	emb, _, err := embedderForStore(ctx, store, embedFlags{
+		provider: a.cfg.kbEmbed,
+		baseURL:  a.cfg.kbEmbedURL,
+		apiKey:   a.cfg.kbEmbedKey,
+		model:    a.cfg.kbEmbedModel,
+		dim:      a.cfg.kbDim,
+		batch:    64,
+	})
+	if err != nil {
+		store.Close()
+		fmt.Fprintf(a.diag, "[warn] knowledge_search 未启用：%v\n", err)
+		return nil
+	}
+	a.kbStore = store
+	return []*tools.Tool{kb.SearchTool(store, emb, a.cfg.kbEfSearch)}
+}
+
+// Close releases optional resources owned by the app.
+func (a *app) Close() {
+	if a.kbStore != nil {
+		a.kbStore.Close()
+	}
 }
 
 func (a *app) buildFormat() error {

@@ -5,6 +5,7 @@
 - OpenAI 兼容协议（DeepSeek 直接可用），SSE 流式输出；
 - 完整的 tool calling 循环（`tool_calls` → 本地执行 → `tool` 消息回填 → 二次请求）；
 - 结构化输出（JSON Schema 校验 + 把错误喂回模型重试）；
+- pgvector 知识库：embedding、批量 upsert、HNSW/IVFFlat、metadata 过滤，以及 recall@5/MRR 评测；
 - 指数退避 + 限流重试、`Retry-After`、请求/轮次超时、`context` 取消；
 - 每轮 token 与费用估算；
 - 断网/401/429/5xx 等错误的中文可操作提示。
@@ -24,9 +25,14 @@ agent/
 │   ├── tools/                  # 工具注册表 + 时间/计算器/读文件
 │   ├── schema/                 # JSON Schema 子集校验 + JSON 提取
 │   ├── usage/                  # token 汇总、价格表、费用估算
+│   ├── kb/                     # pgvector 知识库：存储、embedding、eval/sweep
 │   └── version/                # 版本元数据（构建时 ldflags 注入）
+├── datasets/kb-10k/            # 200 行语料样本；完整 10k 语料由 kb gen 生成
 ├── schema/person.schema.json   # 结构化输出示例
 ├── scripts/demo.ps1            # 一键本地演示
+├── scripts/kb-demo.ps1         # 一键跑通向量库与参数扫描
+├── docs/vector-kb.md           # 向量库/索引参数/评测方法
+├── docs/benchmarks/            # 实测 recall@5 / MRR / 延迟数据
 ├── docs/releasing.md           # 分支模型与发版流程
 ├── CHANGELOG.md
 ├── .github/workflows/ci.yml
@@ -36,7 +42,7 @@ agent/
 
 ## 快速开始
 
-要求 Go 1.23+。
+要求 Go 1.25+。
 
 ```powershell
 # PowerShell
@@ -69,6 +75,58 @@ go run ./cmd/agent --base-url http://127.0.0.1:18080/v1 --api-key mock "现在�
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\demo.ps1
 ```
+
+### 向量知识库（v0.2）
+
+需要一个带 [pgvector](https://github.com/pgvector/pgvector) 的 PostgreSQL：
+
+```powershell
+docker run -d --name agent-kb-pg `
+  -e POSTGRES_PASSWORD=agentkb -e POSTGRES_DB=agentkb `
+  -p 55432:5432 pgvector/pgvector:pg17
+$env:KB_DSN = "postgres://postgres:agentkb@127.0.0.1:55432/agentkb?sslmode=disable"
+
+# 1 万条合成语料 + 300 条带标签查询
+go run ./cmd/agent kb gen --n 10000 --queries 300 --out datasets/kb-10k
+go run ./cmd/agent kb init --dsn $env:KB_DSN --dim 384 --metric cosine
+go run ./cmd/agent kb ingest --dsn $env:KB_DSN `
+  --file datasets/kb-10k/corpus.jsonl --embed hash --build-index hnsw
+
+# 检索 / 评测 / 参数扫描
+go run ./cmd/agent kb search --dsn $env:KB_DSN "Webhook 回调丢失怎么排查" --top-k 3
+go run ./cmd/agent kb eval --dsn $env:KB_DSN `
+  --queries datasets/kb-10k/queries.jsonl --k 5 --ef-search 32
+go run ./cmd/agent kb sweep --dsn $env:KB_DSN `
+  --queries datasets/kb-10k/queries.jsonl `
+  --out docs/benchmarks/v0.2-kb-sweep.csv
+```
+
+仓库只提交 `datasets/kb-10k/sample.jsonl`（200 行样本）；上面的 `kb gen` 会生成完整的
+`corpus.jsonl` / `queries.jsonl`，这两个文件已在 `.gitignore` 中忽略，避免把 5.8 MB 的生成数据提交进 git。
+
+或者一键：`powershell -ExecutionPolicy Bypass -File .\scripts\kb-demo.ps1 -Recreate`。
+
+1 万条 × 384 维的实测（详见 [docs/benchmarks/v0.2-kb-eval.md](docs/benchmarks/v0.2-kb-eval.md)）：
+
+| 配置 | recall@5 | MRR@10 | p50 |
+| --- | ---: | ---: | ---: |
+| HNSW `m=16, ef_construction=64, ef_search=2` | 0.763 | 0.770 | 7.07 ms |
+| HNSW 同构建，`ef_search=32` | **0.931** | **0.930** | 5.07 ms |
+| HNSW 同构建，`ef_search=64` | 0.947 | 0.947 | 6.28 ms |
+| IVFFlat `lists=128, probes=8` | 0.909 | 0.923 | 5.89 ms |
+| 顺序扫描（精确） | 1.000 | 1.000 | 10.91 ms |
+
+`recall@5` 是 ANN 相对暴力 kNN 的召回，不是回答正确率。索引参数、归一化、embedding 选型与
+metadata 过滤的完整说明见 **[docs/vector-kb.md](docs/vector-kb.md)**。
+
+设置 `--kb-dsn`（或 `KB_DSN`）后，agent 会自动注册 `knowledge_search` 工具：
+
+```powershell
+go run ./cmd/agent --kb-dsn $env:KB_DSN --kb-embed hash "Webhook 回调丢失应该怎么排查？"
+```
+
+支持 `hash`（离线词法基线）、`openai`（text-embedding-3-small）和 `ollama`（本地 bge-m3）三种
+embedding provider；入库和查询必须使用同一个模型与维度，混用会被 `kb_meta` 检查拒绝。
 
 ## 演示
 
@@ -130,7 +188,8 @@ $ go run ./cmd/agent --base-url http://127.0.0.1:1 --max-retries 0 "hi"
 agent [flags] "问题"         单轮提问，流式输出
 agent ask [flags] "问题"     同上
 agent [flags]                进入交互式 REPL
-agent tools                  列出内置工具
+agent tools                  列出内置工具（配置 KB_DSN 后含 knowledge_search）
+agent kb <command>           pgvector 知识库：gen/init/ingest/search/eval/sweep/index/stats
 agent version / help
 ```
 
@@ -170,6 +229,10 @@ agent -- "-1 + 2 等于几"
 | `-show-reasoning` | `false` | 显示 `reasoning_content`（reasoner） |
 | `-verbose` | `false` | 每个请求的 token / 重试 / 耗时明细 |
 | `-price-in` / `-price-cached` / `-price-out` | 内置表 | 覆盖价格（USD / 1M tokens） |
+| `-kb-dsn` | 空 | 启用 `knowledge_search` 的 pgvector DSN（默认取 `KB_DSN`） |
+| `-kb-embed` | 按表记录 | `hash\|openai\|ollama` |
+| `-kb-embed-base-url` / `-kb-embed-api-key` / `-kb-embed-model` | 按 provider | embedding API 配置 |
+| `-kb-dim` / `-kb-ef-search` | `0` / `40` | 向量维度（0 表示按表记录）/ HNSW `ef_search` |
 
 REPL 命令：
 
@@ -368,6 +431,46 @@ cost = uncached/1e6 * input_price
 - 400 → 常见是模型不支持 `response_format=json_schema`、上下文超长；
 - 网络 → 检查代理，或先用本地 mock 排除客户端问题。
 
+### 8. pgvector：归一化、索引参数与召回评测
+
+知识库表 `kb_documents` 的 `embedding vector(N)` 维度在 `kb init` 时固定；`kb_meta` 记录
+`dim / metric / normalized / embed_provider / embed_model`。写入前统一 L2 归一化，因此对单位向量：
+
+```text
+‖a-b‖² = 2 - 2·cos(a,b)
+```
+
+cosine（`<=>` / `vector_cosine_ops`）与 L2（`<->` / `vector_l2_ops`）排序等价；默认用 cosine，
+因为 embedding 模长不稳定，L2 会被长短向量影响。索引 opclass 必须和 `ORDER BY` 的运算符一致。
+
+批量写入用 `INSERT ... ON CONFLICT (id) DO UPDATE` + `pgx.Batch`，单事务分批：
+
+```go
+batch := &pgx.Batch{}
+for _, d := range chunk {
+    batch.Queue(upsertSQL, d.ID, d.Title, d.Content, metadataJSON, pgvector.NewVector(d.Embedding))
+}
+results := tx.SendBatch(ctx, batch)
+```
+
+HNSW 与 IVFFlat 的参数：
+
+| 索引 | 建索引参数 | 查询参数 | 结论（1 万条实测） |
+| --- | --- | --- | --- |
+| HNSW | `m`（邻居数）、`ef_construction`（建图候选） | `ef_search`（查询候选） | `ef_search=2→32` 把 recall@5 从 0.763 拉到 0.931 |
+| IVFFlat | `lists`（聚类桶数，需先有数据） | `probes`（扫几个桶） | `lists=128, probes=8` 达到 0.909；`lists` 过大会降低低 `probes` 的召回 |
+
+评测不是“看起来相关”，而是：
+
+1. 关闭 index scan，顺序扫描得到 exact top-10 作为 ground truth；
+2. 建索引、设置 `hnsw.ef_search` / `ivfflat.probes`，取 ANN top-10；
+3. `recall@5 = |ANN_5 ∩ exact_5| / 5`，`MRR@10` 是 exact top-1 的倒数排名，`Hit@5` 看源文档；
+4. 扫描 `ef_search` / `probes` / `m` / `ef_construction`，输出 CSV 与 Markdown。
+
+`recall@5` 衡量索引近似误差，`Hit@5` 衡量 embedding 质量，两者不能混为一谈。完整方法、查询计划
+和 54 行原始数据见 [docs/vector-kb.md](docs/vector-kb.md) 与
+[docs/benchmarks/v0.2-kb-eval.md](docs/benchmarks/v0.2-kb-eval.md)。
+
 ## 测试
 
 ```powershell
@@ -394,6 +497,11 @@ go vet ./...
 | `TestOfflineErrorHasActionableHint` | 断网错误分类与提示 |
 | `TestReadFileStaysInsideRoot` | 读文件不能逃逸 workdir |
 | `TestRunStructuredOutput`（CLI） | stdout 只输出 JSON |
+| `TestCosineAndL2AgreeOnUnitVectors` | 归一化后 cosine/L2 排序等价 |
+| `TestHashEmbedderRelatedTextsRankHigher` | 离线 embedding 的相似度方向 |
+| `TestOpenAIEmbedderBatchesOrdersAndAuthenticates` | embedding 批处理、乱序 index、鉴权 |
+| `TestStoreIntegration` | 真实 pgvector：upsert / HNSW / IVFFlat / filter |
+| `TestSearchToolBuildsFilterAndReturnsResults` | `knowledge_search` 参数与过滤 |
 
 ## 面试可以怎么讲
 
@@ -441,11 +549,15 @@ go vet ./...
 - 价格表是静态估算，不包含汇率、批处理折扣、缓存写入费等；
 - 只支持文本 + function tools，不含图片/音频/Responses API；
 - `deepseek-reasoner` 不支持 function calling，使用它时请加 `-no-tools`（结构化输出会自动退化为 prompt-only 校验）；
-- `mockllm` 只是协议演示，不具备真实模型能力。
+- `mockllm` 只是协议演示，不具备真实模型能力；
+- 向量基准使用合成语料与离线 `hash` 词法 embedding；真实 bge-m3 / 3-small 的语义质量需要重新跑
+  `kb sweep`，不能直接套用本文绝对值；
+- 知识库目前没有 reranker、BM25 混合检索、父子文档扩展和租户 ACL；生产上应在 SQL 层强制
+  `tenant_id` 过滤，不能只靠 prompt。
 
 ## 版本与发布
 
-当前基线是 `v0.1.0`。版本号只有一个来源：
+当前基线是 `v0.2.0`。版本号只有一个来源：
 
 ```text
 internal/version/version.go
@@ -455,21 +567,23 @@ internal/version/version.go
 
 ```powershell
 go build -ldflags `
-  "-X agentcli/internal/version.Version=0.1.0 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
+  "-X agentcli/internal/version.Version=0.2.0 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
   -o bin/agent.exe ./cmd/agent
 ```
 
 ```text
 $ .\bin\agent.exe version
-agent 0.1.0 (abc1234)
+agent 0.2.0 (abc1234)
 ```
 
 - 分支模型、版本规则、release/hotfix 流程：[docs/releasing.md](docs/releasing.md)
 - 版本变更记录：[CHANGELOG.md](CHANGELOG.md)
-- CI：Go 1.23、gofmt、`go vet`、`go test`、`go build`，见 [.github/workflows/ci.yml](.github/workflows/ci.yml)
+- CI：Go 1.25、gofmt、`go vet`、`go test`、`go build`，见 [.github/workflows/ci.yml](.github/workflows/ci.yml)
 
 ## 依赖
 
-- Go 1.23+
+- Go 1.25+
 - `github.com/openai/openai-go v1.12.0`
+- `github.com/jackc/pgx/v5 v5.12.0`
+- `github.com/pgvector/pgvector-go v0.4.1`
 - 其余仅标准库（`time/tzdata` 用于 Windows 上的 IANA 时区）
