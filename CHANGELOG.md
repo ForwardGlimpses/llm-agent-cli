@@ -11,9 +11,44 @@ marked **Breaking** below.
 
 ### Planned
 
-- Config file and model profiles
+- MCP integration
+- Concurrent ingestion
+- Request/retrieval tracing
+- Docker Compose deployment
 - Context budget and history compaction
-- Parallel tool calls and tool approval
+- Parallel tool calls
+
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- Chunked ingestion (`doc_id`, `chunk_index`, `UNIQUE(doc_id, chunk_index)`),
+  `--chunk 512 --overlap 64` default, `--chunk 0` legacy mode, and neighbor
+  expansion for RAG context.
+- Hybrid retrieval: pgvector HNSW candidates plus pg_trgm title candidates,
+  fused with Reciprocal Rank Fusion (k=60), then a lightweight reranker.
+- `internal/rag`: numbered context, `[n]` citation validation, repair retries,
+  extractive fallback, low-score refusal, citation coverage, and gold-set
+  generation evaluation.
+- `kb eval --answer` with 40 gold questions (30 answerable, 10 unanswerable);
+  metrics for citation validity, coverage, gold-document hit rate, and negative
+  refusal.
+- Long-form v0.3 corpus profile (`kb gen --profile long`), 200-line sample,
+  and four benchmark documents under `docs/benchmarks/v0.3-*.md`.
+- `knowledge_search` now uses hybrid retrieval with neighbor expansion.
+
+### Breaking
+
+- `kb_documents` gains `doc_id` and `chunk_index`; run `kb init` to migrate a
+  v0.2 table (backfills one chunk per legacy document).
+- `kb ingest` now chunks by default (`--chunk 512`); `--chunk 0` restores the
+  v0.2 whole-document behavior.
+- `kb search` result structure adds `doc_id`/`chunk_index`/`chunks` and defaults
+  to `hybrid_rerank`; `--mode vector` restores vector-only ranking.
+
+### Changed
+
+- Version bumped to `0.3.0`.
 
 ## [0.2.0] - 2026-11-09
 

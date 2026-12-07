@@ -29,13 +29,16 @@ D:\agent
 │   ├── tools/                    # 工具注册表 + 三个内置工具
 │   ├── schema/                   # JSON Schema 子集 + JSON 提取
 │   ├── usage/                    # token 汇总 + 价格表 + 费用
-│   ├── kb/                       # pgvector：存储、embedding、eval/sweep
+│   ├── kb/                       # pgvector：切片、存储、混合检索、eval/sweep
+│   ├── rag/                      # 编号上下文、引用校验、拒答
 │   └── version/                  # 版本元数据（ldflags 注入）
-├── datasets/kb-10k/              # 1 万条合成语料 + 300 条查询
+├── datasets/kb-10k/              # v0.2 短文档样本
+├── datasets/kb-v03/              # v0.3 长文档样本 + 40 条生成金标
 ├── schema/person.schema.json
 ├── scripts/demo.ps1
 ├── scripts/kb-demo.ps1
-├── docs/                         # 本文、向量库文档、基准数据与三张图
+├── scripts/rag-demo.ps1
+├── docs/                         # 本文、向量库/RAG 文档、基准数据
 ├── .github/workflows/ci.yml
 ├── CHANGELOG.md
 ├── go.mod / go.sum
@@ -51,6 +54,7 @@ cmd/agent
    │         ├──> internal/schema
    │         └──> internal/usage ──> internal/llm（只复用 Tokens 类型）
    ├──> internal/kb ──> pgx / pgvector-go ──> PostgreSQL
+   ├──> internal/rag ──> internal/kb / internal/llm
    ├──> internal/usage（渲染费用）
    └──> internal/version（版本元数据）
 ```

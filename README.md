@@ -6,6 +6,7 @@
 - 完整的 tool calling 循环（`tool_calls` → 本地执行 → `tool` 消息回填 → 二次请求）；
 - 结构化输出（JSON Schema 校验 + 把错误喂回模型重试）；
 - pgvector 知识库：embedding、批量 upsert、HNSW/IVFFlat、metadata 过滤，以及 recall@5/MRR 评测；
+- v0.3 RAG：切片、`pg_trgm` 混合召回 + RRF、轻量重排、`[n]` 引用校验、低分拒答；
 - 指数退避 + 限流重试、`Retry-After`、请求/轮次超时、`context` 取消；
 - 每轮 token 与费用估算；
 - 断网/401/429/5xx 等错误的中文可操作提示。
@@ -25,14 +26,17 @@ agent/
 │   ├── tools/                  # 工具注册表 + 时间/计算器/读文件
 │   ├── schema/                 # JSON Schema 子集校验 + JSON 提取
 │   ├── usage/                  # token 汇总、价格表、费用估算
-│   ├── kb/                     # pgvector 知识库：存储、embedding、eval/sweep
+│   ├── kb/                     # pgvector 知识库：切片、混合检索、eval/sweep
+│   ├── rag/                    # 编号上下文、引用校验、回填重试、低分拒答
 │   └── version/                # 版本元数据（构建时 ldflags 注入）
-├── datasets/kb-10k/            # 200 行语料样本；完整 10k 语料由 kb gen 生成
+├── datasets/kb-10k/            # v0.2 200 行语料样本
+├── datasets/kb-v03/            # v0.3 长文档样本 + 40 条生成金标
 ├── schema/person.schema.json   # 结构化输出示例
 ├── scripts/demo.ps1            # 一键本地演示
 ├── scripts/kb-demo.ps1         # 一键跑通向量库与参数扫描
 ├── docs/vector-kb.md           # 向量库/索引参数/评测方法
-├── docs/benchmarks/            # 实测 recall@5 / MRR / 延迟数据
+├── docs/v0.3-rag.md            # 切片、RRF、重排、引用与拒答设计
+├── docs/benchmarks/            # v0.2/v0.3 实测数据
 ├── docs/releasing.md           # 分支模型与发版流程
 ├── CHANGELOG.md
 ├── .github/workflows/ci.yml
@@ -127,6 +131,52 @@ go run ./cmd/agent --kb-dsn $env:KB_DSN --kb-embed hash "Webhook 回调丢失应
 
 支持 `hash`（离线词法基线）、`openai`（text-embedding-3-small）和 `ollama`（本地 bge-m3）三种
 embedding provider；入库和查询必须使用同一个模型与维度，混用会被 `kb_meta` 检查拒绝。
+
+### RAG 闭环（v0.3）
+
+v0.3 把“向量检索”升级成“带引用、能拒答”的 RAG：
+
+- **切片**：`doc_id / chunk_index` 两列，`--chunk 512 --overlap 64` 默认切片，`--chunk 0` 保留整篇旧行为；
+- **混合**：HNSW 向量召回 + `pg_trgm` 标题词法召回，RRF（k=60）融合 50 条候选；
+- **重排**：向量相似度为主的轻量重排，输出 top-5；
+- **引用**：`internal/rag` 把上下文编号为 `[1]..[n]`，程序校验越界引用，失败回填重试，仍失败走兜底；
+- **拒答**：top score 低于阈值直接拒答，负样本不应强行生成；
+- **生成评测**：40 条金标（30 可答 + 10 不可答），输出引用有效率、覆盖率、Gold 命中、拒答率。
+
+```powershell
+go run ./cmd/agent kb gen --n 10000 --queries 300 --gold 40 `
+  --profile long --seed 42 --out datasets/kb-v03
+
+go run ./cmd/agent kb init --dsn $env:KB_DSN --recreate --dim 384
+go run ./cmd/agent kb ingest --dsn $env:KB_DSN `
+  --file datasets/kb-v03/corpus.jsonl --embed hash `
+  --chunk 512 --overlap 64 --build-index hnsw
+
+go run ./cmd/agent kb eval --dsn $env:KB_DSN `
+  --queries datasets/kb-v03/queries.jsonl --k 5 --ef-search 128 --mode hybrid_rerank
+
+go run ./cmd/agent kb eval --dsn $env:KB_DSN --answer `
+  --gold datasets/kb-v03/gold.jsonl --answer-mode extractive `
+  --ef-search 128 --min-score 0.24
+```
+
+实测（详见 [docs/benchmarks/v0.3-retrieval.md](docs/benchmarks/v0.3-retrieval.md)）：
+
+| 策略 | recall@5 | Hit@5 | 检索 p95 | 重排 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| vector | 0.9393 | 0.9400 | 29.40 ms | — |
+| hybrid（RRF） | 0.7240 | 0.9633 | 42.79 ms | 3.07 ms |
+| **hybrid + rerank** | **0.9413** | **0.9600** | **43.62 ms** | **2.98 ms** |
+
+生成质量（extractive，离线可复现）：引用有效率 **100%**、覆盖率 **100%**、
+Gold 命中 **93.33%**、负样本拒答 **10/10**。设计见 [docs/v0.3-rag.md](docs/v0.3-rag.md)。
+
+四张 v0.3 基准表：
+
+- [检索策略：vector / hybrid / hybrid+rerank](docs/benchmarks/v0.3-retrieval.md)
+- [切片：0 / 256 / 512 / 1024](docs/benchmarks/v0.3-chunking.md)
+- [生成质量：引用/覆盖/Gold/拒答](docs/benchmarks/v0.3-generation.md)
+- [Embedding：hash vs bge-m3](docs/benchmarks/v0.3-embedding.md)
 
 ## 演示
 
@@ -471,6 +521,41 @@ HNSW 与 IVFFlat 的参数：
 和 54 行原始数据见 [docs/vector-kb.md](docs/vector-kb.md) 与
 [docs/benchmarks/v0.2-kb-eval.md](docs/benchmarks/v0.2-kb-eval.md)。
 
+### 9. v0.3：切片、混合、重排与引用
+
+切片后的表新增两列：
+
+```sql
+doc_id      text NOT NULL,
+chunk_index integer NOT NULL DEFAULT 0,
+UNIQUE (doc_id, chunk_index)
+```
+
+v0.2 的旧表由 `kb init` 自动迁移：补列、回填 `doc_id=id`、`chunk_index=0`。
+`kb ingest --chunk 512 --overlap 64` 默认切片，`--chunk 0` 保留整篇入库。
+
+混合检索不是把两路分数直接相加，而是 RRF：
+
+```text
+RRF(d) = Σ 1 / (60 + rank_i(d))
+```
+
+向量候选 50 + 标题 trigram 候选 50，融合后再用向量相似度为主、词法/RRF 为辅做轻量重排，
+输出 top-5。词法侧必须在 `title` 上做 `word_similarity` 并走 GIN；对 30k 个长 chunk 直接算
+`content` 相似度会退化为顺序扫描。
+
+RAG 回答层：
+
+1. 检索结果编号为 `[1]..[n]`，prompt 要求每个事实后附引用；
+2. 程序用正则抽取 `[n]`，检查是否在 `1..n` 内；
+3. 越界时把具体错误回填给生成器重试，仍失败则走 extractive 兜底；
+4. top score 低于阈值直接拒答；
+5. 评测输出引用有效率、引用覆盖率、Gold 文档命中率、负样本拒答率。
+
+v0.3 实测：`recall@5=0.9413`、`Hit@5=0.9600`、检索 p95 43.62 ms、重排 p95 2.98 ms；
+生成侧引用有效率 100%、覆盖率 100%、Gold 命中 93.33%、负样本拒答 10/10。
+完整设计见 [docs/v0.3-rag.md](docs/v0.3-rag.md)。
+
 ## 测试
 
 ```powershell
@@ -502,6 +587,10 @@ go vet ./...
 | `TestOpenAIEmbedderBatchesOrdersAndAuthenticates` | embedding 批处理、乱序 index、鉴权 |
 | `TestStoreIntegration` | 真实 pgvector：upsert / HNSW / IVFFlat / filter |
 | `TestSearchToolBuildsFilterAndReturnsResults` | `knowledge_search` 参数与过滤 |
+| `TestChunkDocumentSplitsAndOverlaps` | 切片 ID、chunk_index、重叠与边界 |
+| `TestGenerateGold` | 30 可答 + 10 不可答金标与确定性 |
+| `TestAnswerValidatesCitationsAndCoverage` | `[n]` 校验与覆盖率 |
+| `TestAnswerRetriesInvalidCitationThenFallsBack` | 越界引用回填重试与兜底 |
 
 ## 面试可以怎么讲
 
@@ -552,12 +641,12 @@ go vet ./...
 - `mockllm` 只是协议演示，不具备真实模型能力；
 - 向量基准使用合成语料与离线 `hash` 词法 embedding；真实 bge-m3 / 3-small 的语义质量需要重新跑
   `kb sweep`，不能直接套用本文绝对值；
-- 知识库目前没有 reranker、BM25 混合检索、父子文档扩展和租户 ACL；生产上应在 SQL 层强制
-  `tenant_id` 过滤，不能只靠 prompt。
+- 知识库已有 RRF 混合检索（pg_trgm + 向量）、轻量 rerank 和邻居扩展；仍没有 cross-encoder
+  语义重排和租户 ACL。生产上应在 SQL 层强制 `tenant_id` 过滤，不能只靠 prompt。
 
 ## 版本与发布
 
-当前基线是 `v0.2.0`。版本号只有一个来源：
+当前基线是 `v0.3.0`。版本号只有一个来源：
 
 ```text
 internal/version/version.go
@@ -567,13 +656,13 @@ internal/version/version.go
 
 ```powershell
 go build -ldflags `
-  "-X agentcli/internal/version.Version=0.2.0 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
+  "-X agentcli/internal/version.Version=0.3.0 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
   -o bin/agent.exe ./cmd/agent
 ```
 
 ```text
 $ .\bin\agent.exe version
-agent 0.2.0 (abc1234)
+agent 0.3.0 (abc1234)
 ```
 
 - 分支模型、版本规则、release/hotfix 流程：[docs/releasing.md](docs/releasing.md)

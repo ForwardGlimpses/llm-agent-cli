@@ -3,7 +3,7 @@
 本项目采用 **主干 + 版本发布分支**，不维护长期 `develop`。`main` 始终可发布，
 功能开发走短命分支，功能冻结后才切 `release/vX.Y`。
 
-当前基线：`v0.2.0`（tag 指向 `main`）。
+当前基线：`v0.3.0`（tag 指向 `main`）。
 
 ## 分支模型
 
@@ -52,7 +52,7 @@ main        始终可发布，受保护
 
 ```go
 var (
-    Version = "0.2.0"
+    Version = "0.3.0"
     Commit  = "dev"
     Date    = "unknown"
 )
@@ -62,7 +62,7 @@ var (
 
 ```powershell
 go build -ldflags `
-  "-X agentcli/internal/version.Version=0.2.0 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD) -X agentcli/internal/version.Date=$(Get-Date -Format yyyy-MM-dd)" `
+  "-X agentcli/internal/version.Version=0.3.0 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD) -X agentcli/internal/version.Date=$(Get-Date -Format yyyy-MM-dd)" `
   -o bin/agent.exe ./cmd/agent
 ```
 

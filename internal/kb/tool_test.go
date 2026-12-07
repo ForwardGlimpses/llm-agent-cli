@@ -11,9 +11,9 @@ type stubSearcher struct {
 	hits []Hit
 }
 
-func (s *stubSearcher) Search(ctx context.Context, vector []float32, opts SearchOptions) ([]Hit, error) {
+func (s *stubSearcher) Retrieve(ctx context.Context, queryText string, vector []float32, opts SearchOptions) ([]Hit, RetrievalStats, error) {
 	s.got = opts
-	return s.hits, nil
+	return s.hits, RetrievalStats{Mode: ModeHybridRerank}, nil
 }
 
 type stubEmbedder struct {

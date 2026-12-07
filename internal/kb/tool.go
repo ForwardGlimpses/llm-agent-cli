@@ -11,7 +11,7 @@ import (
 
 // SearchTool exposes the knowledge base to the agent loop. It is only
 // registered when a DSN is configured, so the default agent stays offline.
-func SearchTool(store Searcher, emb Embedder, efSearch int) *tools.Tool {
+func SearchTool(store Retriever, emb Embedder, efSearch int) *tools.Tool {
 	return &tools.Tool{
 		Name:        "knowledge_search",
 		Description: "Search the local pgvector knowledge base for documents relevant to a question. Use it before answering questions about products, policies, incidents or internal documentation.",
@@ -58,11 +58,16 @@ func SearchTool(store Searcher, emb Embedder, efSearch int) *tools.Tool {
 			if strings.TrimSpace(args.Category) != "" {
 				filter = map[string]string{"category": strings.TrimSpace(args.Category)}
 			}
-			hits, err := store.Search(ctx, vectors[0], SearchOptions{
+			hits, _, err := store.Retrieve(ctx, query, vectors[0], SearchOptions{
 				TopK:          args.TopK,
 				Filter:        filter,
 				EfSearch:      efSearch,
 				IterativeScan: "relaxed_order",
+				Mode:          ModeHybridRerank,
+				Candidates:    50,
+				Rerank:        true,
+				Expand:        1,
+				DistinctDoc:   true,
 			})
 			if err != nil {
 				return "", err
