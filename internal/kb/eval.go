@@ -9,16 +9,19 @@ import (
 
 // EvalResult is one benchmark configuration.
 type EvalResult struct {
-	Queries   int           `json:"queries"`
-	K         int           `json:"k"`
-	RecallAtK float64       `json:"recall_at_k"`
-	MRRAt10   float64       `json:"mrr_at_10"`
-	HitAtK    float64       `json:"hit_at_k"`
-	Labeled   int           `json:"labeled_queries"`
-	P50       time.Duration `json:"-"`
-	P95       time.Duration `json:"-"`
-	P50MS     float64       `json:"p50_ms"`
-	P95MS     float64       `json:"p95_ms"`
+	Queries     int           `json:"queries"`
+	K           int           `json:"k"`
+	Mode        RetrievalMode `json:"mode"`
+	RecallAtK   float64       `json:"recall_at_k"`
+	MRRAt10     float64       `json:"mrr_at_10"`
+	HitAtK      float64       `json:"hit_at_k"`
+	Labeled     int           `json:"labeled_queries"`
+	P50         time.Duration `json:"-"`
+	P95         time.Duration `json:"-"`
+	P50MS       float64       `json:"p50_ms"`
+	P95MS       float64       `json:"p95_ms"`
+	RerankP50MS float64       `json:"rerank_p50_ms"`
+	RerankP95MS float64       `json:"rerank_p95_ms"`
 }
 
 // Prepared holds query vectors and exact kNN ground truth, so a parameter
@@ -70,7 +73,7 @@ func PrepareEvaluation(ctx context.Context, store *Store, emb Embedder, queries 
 		filter := mergeFilter(globalFilter, q.Filter)
 		p.Filters[i] = filter
 		start := time.Now()
-		hits, err := store.ExactSearch(ctx, vectors[i], SearchOptions{TopK: exactK, Filter: filter})
+		hits, err := store.ExactSearch(ctx, vectors[i], SearchOptions{TopK: exactK, Filter: filter, DistinctDoc: true})
 		durations = append(durations, time.Since(start))
 		if err != nil {
 			return nil, fmt.Errorf("exact search for %s: %w", q.ID, err)
@@ -84,9 +87,14 @@ func PrepareEvaluation(ctx context.Context, store *Store, emb Embedder, queries 
 	return p, nil
 }
 
-// Evaluate runs ANN queries against prepared ground truth. warmup queries are
-// executed but excluded from the latency statistics.
+// Evaluate runs vector ANN queries against prepared ground truth.
 func (p *Prepared) Evaluate(ctx context.Context, store *Store, k, efSearch, probes int, iterativeScan string, warmup int) (EvalResult, error) {
+	return p.EvaluateMode(ctx, store, k, efSearch, probes, iterativeScan, warmup, ModeVector, 0)
+}
+
+// EvaluateMode runs one retrieval strategy (vector, hybrid or hybrid_rerank)
+// against the prepared vector ground truth.
+func (p *Prepared) EvaluateMode(ctx context.Context, store *Store, k, efSearch, probes int, iterativeScan string, warmup int, mode RetrievalMode, candidates int) (EvalResult, error) {
 	if k <= 0 {
 		k = 5
 	}
@@ -94,59 +102,65 @@ func (p *Prepared) Evaluate(ctx context.Context, store *Store, k, efSearch, prob
 	if topN < 10 {
 		topN = 10
 	}
-	res := EvalResult{Queries: len(p.Queries), K: k}
+	res := EvalResult{Queries: len(p.Queries), K: k, Mode: mode}
 	if len(p.Queries) == 0 {
 		return res, fmt.Errorf("no prepared queries")
 	}
-	run := func(i int) ([]Hit, time.Duration, error) {
+	run := func(i int) ([]Hit, time.Duration, RetrievalStats, error) {
 		start := time.Now()
-		hits, err := store.Search(ctx, p.Vectors[i], SearchOptions{
+		hits, stats, err := store.Retrieve(ctx, p.Queries[i].Text, p.Vectors[i], SearchOptions{
 			TopK:          topN,
 			Filter:        p.Filters[i],
 			EfSearch:      efSearch,
 			Probes:        probes,
 			IterativeScan: iterativeScan,
+			Mode:          mode,
+			Candidates:    candidates,
+			Rerank:        mode == ModeHybridRerank,
+			DistinctDoc:   true,
 		})
-		return hits, time.Since(start), err
+		return hits, time.Since(start), stats, err
 	}
 	for i := 0; i < warmup && i < len(p.Queries); i++ {
-		if _, _, err := run(i); err != nil {
+		if _, _, _, err := run(i); err != nil {
 			return res, fmt.Errorf("warmup query %s: %w", p.Queries[i].ID, err)
 		}
 	}
 
 	var (
-		recallSum float64
-		mrrSum    float64
-		hitSum    float64
-		durations = make([]time.Duration, 0, len(p.Queries))
+		recallSum  float64
+		mrrSum     float64
+		hitSum     float64
+		durations  = make([]time.Duration, 0, len(p.Queries))
+		rerankDurs = make([]time.Duration, 0, len(p.Queries))
 	)
 	for i := range p.Queries {
-		hits, elapsed, err := run(i)
+		hits, elapsed, stats, err := run(i)
 		if err != nil {
 			return res, fmt.Errorf("query %s: %w", p.Queries[i].ID, err)
 		}
 		durations = append(durations, elapsed)
+		rerankDurs = append(rerankDurs, time.Duration(stats.RerankMS*float64(time.Millisecond)))
 		exact := p.Exact[i]
-		// ANN recall@K against the exact top-K set.
+		// ANN recall@K against the exact top-K document set.
 		exactSet := make(map[string]bool, k)
 		for j := 0; j < k && j < len(exact); j++ {
-			exactSet[exact[j].ID] = true
+			exactSet[exact[j].DocID] = true
 		}
 		found := 0
 		for j := 0; j < k && j < len(hits); j++ {
-			if exactSet[hits[j].ID] {
+			if exactSet[hits[j].DocID] {
 				found++
 			}
 		}
 		recallSum += float64(found) / float64(k)
-		// MRR@10: reciprocal rank of the exact nearest neighbour.
+		// MRR@10: reciprocal rank of the exact nearest document.
 		if len(exact) > 0 {
 			for rank, h := range hits {
 				if rank >= 10 {
 					break
 				}
-				if h.ID == exact[0].ID {
+				if h.DocID == exact[0].DocID {
 					mrrSum += 1 / float64(rank+1)
 					break
 				}
@@ -160,7 +174,7 @@ func (p *Prepared) Evaluate(ctx context.Context, store *Store, k, efSearch, prob
 				relevant[id] = true
 			}
 			for j := 0; j < k && j < len(hits); j++ {
-				if relevant[hits[j].ID] {
+				if relevant[hits[j].DocID] {
 					hitSum++
 					break
 				}
@@ -175,6 +189,12 @@ func (p *Prepared) Evaluate(ctx context.Context, store *Store, k, efSearch, prob
 	res.P50, res.P95 = percentile(durations, 50), percentile(durations, 95)
 	res.P50MS = float64(res.P50.Microseconds()) / 1000
 	res.P95MS = float64(res.P95.Microseconds()) / 1000
+	if rerankDurs != nil {
+		r50 := percentile(rerankDurs, 50)
+		r95 := percentile(rerankDurs, 95)
+		res.RerankP50MS = float64(r50.Microseconds()) / 1000
+		res.RerankP95MS = float64(r95.Microseconds()) / 1000
+	}
 	return res, nil
 }
 
