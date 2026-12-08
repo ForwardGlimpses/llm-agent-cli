@@ -34,6 +34,8 @@ agent/
 ├── schema/person.schema.json   # 结构化输出示例
 ├── scripts/demo.ps1            # 一键本地演示
 ├── scripts/kb-demo.ps1         # 一键跑通向量库与参数扫描
+├── scripts/rag-demo.ps1        # v0.3 RAG 演示
+├── scripts/embed_server.py     # 本地 FastEmbed /v1/embeddings（无 Key）
 ├── docs/vector-kb.md           # 向量库/索引参数/评测方法
 ├── docs/v0.3-rag.md            # 切片、RRF、重排、引用与拒答设计
 ├── docs/benchmarks/            # v0.2/v0.3 实测数据
@@ -182,7 +184,7 @@ go run ./cmd/agent kb ask --dsn $env:KB_DSN `
 - [检索策略：vector / hybrid / hybrid+rerank](docs/benchmarks/v0.3-retrieval.md)
 - [切片：0 / 256 / 512 / 1024](docs/benchmarks/v0.3-chunking.md)
 - [生成质量：引用/覆盖/Gold/拒答](docs/benchmarks/v0.3-generation.md)
-- [Embedding：hash vs bge-m3](docs/benchmarks/v0.3-embedding.md)
+- [Embedding：hash vs 本地神经模型](docs/benchmarks/v0.3-embedding.md)
 
 ## 演示
 
@@ -645,14 +647,14 @@ go vet ./...
 - 只支持文本 + function tools，不含图片/音频/Responses API；
 - `deepseek-reasoner` 不支持 function calling，使用它时请加 `-no-tools`（结构化输出会自动退化为 prompt-only 校验）；
 - `mockllm` 只是协议演示，不具备真实模型能力；
-- 向量基准使用合成语料与离线 `hash` 词法 embedding；真实 bge-m3 / 3-small 的语义质量需要重新跑
-  `kb sweep`，不能直接套用本文绝对值；
+- 向量基准使用合成语料与离线 `hash` embedding；本地 `bge-small-zh-v1.5` 已实测（512 维），
+  bge-m3 / 3-small 因无 GPU/额度/大模型下载受限仍为空，不能直接套用其他数据的绝对值；
 - 知识库已有 RRF 混合检索（pg_trgm + 向量）、轻量 rerank 和邻居扩展；仍没有 cross-encoder
   语义重排和租户 ACL。生产上应在 SQL 层强制 `tenant_id` 过滤，不能只靠 prompt。
 
 ## 版本与发布
 
-当前基线是 `v0.3.1`。版本号只有一个来源：
+当前基线是 `v0.3.2`。版本号只有一个来源：
 
 ```text
 internal/version/version.go
@@ -662,13 +664,13 @@ internal/version/version.go
 
 ```powershell
 go build -ldflags `
-  "-X agentcli/internal/version.Version=0.3.1 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
+  "-X agentcli/internal/version.Version=0.3.2 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
   -o bin/agent.exe ./cmd/agent
 ```
 
 ```text
 $ .\bin\agent.exe version
-agent 0.3.1 (abc1234)
+agent 0.3.2 (abc1234)
 ```
 
 - 分支模型、版本规则、release/hotfix 流程：[docs/releasing.md](docs/releasing.md)

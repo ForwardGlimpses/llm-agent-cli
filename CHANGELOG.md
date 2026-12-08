@@ -18,6 +18,26 @@ marked **Breaking** below.
 - Context budget and history compaction
 - Parallel tool calls
 
+## [0.3.2] - 2026-12-08
+
+### Added
+
+- Offline local embedding benchmark: `BAAI/bge-small-zh-v1.5` via FastEmbed
+  (512 dims), ingested into a separate `agentkb_fastembed` database and
+  evaluated on the same 30,000 chunks / 300 queries / `hybrid_rerank` setup.
+- `scripts/embed_server.py`: a minimal OpenAI-compatible `/v1/embeddings`
+  server backed by FastEmbed, so the CLI can use a real neural embedding model
+  with no API key.
+
+### Notes
+
+- `bge-small-zh-v1.5` scored lower than the hash baseline on this synthetic,
+  error-code-heavy corpus (`Hit@5 0.8667` vs `0.9967`); the limitation is
+  documented rather than hidden.
+- `bge-m3` and `text-embedding-3-small` rows remain empty: no GPU, the Ollama
+  installer download stalled at ~6 KB/s, and the supplied OpenAI key returned
+  `no credits remaining`.
+
 ## [0.3.1] - 2026-12-07
 
 ### Added
