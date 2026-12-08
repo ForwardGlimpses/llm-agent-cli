@@ -36,6 +36,7 @@ agent/
 ├── scripts/kb-demo.ps1         # 一键跑通向量库与参数扫描
 ├── scripts/rag-demo.ps1        # v0.3 RAG 演示
 ├── scripts/embed_server.py     # 本地 FastEmbed /v1/embeddings（无 Key）
+├── scripts/embed_server_onnx.py # bge-m3 ONNX /v1/embeddings（无 PyTorch）
 ├── docs/vector-kb.md           # 向量库/索引参数/评测方法
 ├── docs/v0.3-rag.md            # 切片、RRF、重排、引用与拒答设计
 ├── docs/benchmarks/            # v0.2/v0.3 实测数据
@@ -648,13 +649,13 @@ go vet ./...
 - `deepseek-reasoner` 不支持 function calling，使用它时请加 `-no-tools`（结构化输出会自动退化为 prompt-only 校验）；
 - `mockllm` 只是协议演示，不具备真实模型能力；
 - 向量基准使用合成语料与离线 `hash` embedding；本地 `bge-small-zh-v1.5` 已实测（512 维），
-  bge-m3 / 3-small 因无 GPU/额度/大模型下载受限仍为空，不能直接套用其他数据的绝对值；
+  bge-m3 ONNX 模型/服务已就绪但 CPU 全量约 10 小时，3-small 因无额度仍为空；
 - 知识库已有 RRF 混合检索（pg_trgm + 向量）、轻量 rerank 和邻居扩展；仍没有 cross-encoder
   语义重排和租户 ACL。生产上应在 SQL 层强制 `tenant_id` 过滤，不能只靠 prompt。
 
 ## 版本与发布
 
-当前基线是 `v0.3.2`。版本号只有一个来源：
+当前基线是 `v0.3.3`。版本号只有一个来源：
 
 ```text
 internal/version/version.go
@@ -664,13 +665,13 @@ internal/version/version.go
 
 ```powershell
 go build -ldflags `
-  "-X agentcli/internal/version.Version=0.3.2 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
+  "-X agentcli/internal/version.Version=0.3.3 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
   -o bin/agent.exe ./cmd/agent
 ```
 
 ```text
 $ .\bin\agent.exe version
-agent 0.3.2 (abc1234)
+agent 0.3.3 (abc1234)
 ```
 
 - 分支模型、版本规则、release/hotfix 流程：[docs/releasing.md](docs/releasing.md)

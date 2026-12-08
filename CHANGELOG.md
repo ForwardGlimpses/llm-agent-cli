@@ -18,6 +18,19 @@ marked **Breaking** below.
 - Context budget and history compaction
 - Parallel tool calls
 
+## [0.3.3] - 2026-12-08
+
+### Added
+
+- `scripts/embed_server_onnx.py`: OpenAI-compatible `/v1/embeddings` for the
+  official `BAAI/bge-m3` ONNX export, using onnxruntime + tokenizers (no
+  PyTorch, no API key).
+- Downloaded the ModelScope bge-m3 ONNX model + tokenizer (2.13 GB) and
+  validated CLS pooling / 1024-dim output.
+- Measured ONNX CPU throughput: 0.65–0.81 chunk/s; a full 30,000-chunk ingest
+  would take about 10.4 hours, so the full bge-m3 benchmark is intentionally
+  left pending rather than run overnight.
+
 ## [0.3.2] - 2026-12-08
 
 ### Added
