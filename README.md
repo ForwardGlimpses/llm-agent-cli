@@ -180,6 +180,13 @@ go run ./cmd/agent kb ask --dsn $env:KB_DSN `
 覆盖率 **100% / 100%**、Gold 命中 **100% / 100%**、负样本拒答 **10/10 与 5/5**。
 设计见 [docs/v0.3-rag.md](docs/v0.3-rag.md)。
 
+无错误码改写查询（15 条，`queries-paraphrase.jsonl`）：hash `Hit@5 = 0/15`，
+bge-small-zh `Hit@5 = 2/15`。去掉唯一错误码后，词法基线失效、语义模型反超，
+但 2/15 也说明 bge-small 不足以支撑强语义结论，bge-m3 仍需补。
+
+> LLM 生成模式未验证：OpenAI Key 无额度、无 DeepSeek Key；当前生成表是 extractive 规则生成，
+> 不能对外称为“LLM 回答质量”。
+
 四张 v0.3 基准表：
 
 - [检索策略：vector / hybrid / hybrid+rerank](docs/benchmarks/v0.3-retrieval.md)
@@ -655,7 +662,7 @@ go vet ./...
 
 ## 版本与发布
 
-当前基线是 `v0.3.3`。版本号只有一个来源：
+当前基线是 `v0.3.4`。版本号只有一个来源：
 
 ```text
 internal/version/version.go
@@ -665,13 +672,13 @@ internal/version/version.go
 
 ```powershell
 go build -ldflags `
-  "-X agentcli/internal/version.Version=0.3.3 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
+  "-X agentcli/internal/version.Version=0.3.4 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
   -o bin/agent.exe ./cmd/agent
 ```
 
 ```text
 $ .\bin\agent.exe version
-agent 0.3.3 (abc1234)
+agent 0.3.4 (abc1234)
 ```
 
 - 分支模型、版本规则、release/hotfix 流程：[docs/releasing.md](docs/releasing.md)

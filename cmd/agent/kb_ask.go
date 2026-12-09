@@ -81,37 +81,48 @@ func kbAsk(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *jsonOut {
-		enc := json.NewEncoder(stdout)
-		enc.SetEscapeHTML(false)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(map[string]any{
-			"question":       ans.Question,
-			"answer":         ans.Text,
-			"refused":        ans.Refused,
-			"refusal_reason": ans.RefusalReason,
-			"citations":      ans.Citations,
-			"sources":        citedSources(ans),
-			"retries":        ans.Retries,
-			"fallback":       ans.Fallback,
-		})
+		if err := writeAskJSON(stdout, ans); err != nil {
+			fmt.Fprintf(stderr, "输出失败：%v\n", err)
+			return 1
+		}
 		return 0
 	}
-	fmt.Fprintf(stdout, "question: %s\n\n", ans.Question)
-	fmt.Fprintln(stdout, ans.Text)
+	writeAskHuman(stdout, ans)
+	return 0
+}
+
+func writeAskJSON(w io.Writer, ans *rag.Answer) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(map[string]any{
+		"question":       ans.Question,
+		"answer":         ans.Text,
+		"refused":        ans.Refused,
+		"refusal_reason": ans.RefusalReason,
+		"citations":      ans.Citations,
+		"sources":        citedSources(ans),
+		"retries":        ans.Retries,
+		"fallback":       ans.Fallback,
+	})
+}
+
+func writeAskHuman(w io.Writer, ans *rag.Answer) {
+	fmt.Fprintf(w, "question: %s\n\n", ans.Question)
+	fmt.Fprintln(w, ans.Text)
 	if ans.Refused {
-		fmt.Fprintf(stdout, "\nrefused: true\nreason: %s\n", ans.RefusalReason)
-		return 0
+		fmt.Fprintf(w, "\nrefused: true\nreason: %s\n", ans.RefusalReason)
+		return
 	}
-	fmt.Fprintf(stdout, "\ncitations: %v\n", ans.Citations)
-	fmt.Fprintln(stdout, "sources:")
+	fmt.Fprintf(w, "\ncitations: %v\n", ans.Citations)
+	fmt.Fprintln(w, "sources:")
 	for _, src := range citedSources(ans) {
-		fmt.Fprintf(stdout, "  [%d] doc_id=%s chunk=%d score=%.4f  %s\n",
+		fmt.Fprintf(w, "  [%d] doc_id=%s chunk=%d score=%.4f  %s\n",
 			src.Index, src.DocID, src.ChunkIndex, src.Score, src.Title)
 	}
 	if ans.Fallback {
-		fmt.Fprintln(stdout, "\nnote: generator output failed citation validation; extractive fallback used")
+		fmt.Fprintln(w, "\nnote: generator output failed citation validation; extractive fallback used")
 	}
-	return 0
 }
 
 type sourceRef struct {

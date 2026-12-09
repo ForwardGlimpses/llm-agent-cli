@@ -18,6 +18,22 @@ marked **Breaking** below.
 - Context budget and history compaction
 - Parallel tool calls
 
+## [0.3.4] - 2026-12-09
+
+### Added
+
+- `datasets/kb-v03/queries-paraphrase.jsonl`: 15 code-free, symptom-only
+  queries with gold document IDs. On the hash database `Hit@5` drops to
+  **0/15**; on the bge-small-zh database it is **2/15**, so the semantic gap is
+  visible instead of hidden behind unique error codes.
+- `kb ask` CLI tests for flag parsing, refusal output, and `--json` fields.
+
+### Notes
+
+- The LLM generation path is still unverified: the supplied OpenAI key has no
+  credits and no DeepSeek key is available. The generation table remains
+  extractive-only and must not be presented as LLM answer quality.
+
 ## [0.3.3] - 2026-12-08
 
 ### Added

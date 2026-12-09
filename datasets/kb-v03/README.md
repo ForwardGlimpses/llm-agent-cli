@@ -13,6 +13,7 @@ go run ./cmd/agent kb gen --n 10000 --queries 300 --gold 40 `
 | `sample.jsonl` | ✅ | 前 200 篇长文档，便于查看字段与切片效果（约 3 KB/篇） |
 | `gold.jsonl` | ✅ | 40 条自动生成评测金标：30 条可答 + 10 条不可答 |
 | `gold-hard.jsonl` | ✅ | 25 条手写金标：20 条口语化改写 + 5 条难负样本 |
+| `queries-paraphrase.jsonl` | ✅ | 15 条完全不带错误码/工单号的改写查询 |
 | `corpus.jsonl` | ❌ | 10,000 篇长文档（约 31 MB，已在 `.gitignore` 忽略） |
 | `queries.jsonl` | ❌ | 300 条检索查询（已在 `.gitignore` 忽略） |
 
