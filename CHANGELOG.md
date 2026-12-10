@@ -11,12 +11,12 @@ marked **Breaking** below.
 
 ### Planned
 
-- MCP integration
-- Concurrent ingestion
-- Request/retrieval tracing
-- Docker Compose deployment
-- Context budget and history compaction
-- Parallel tool calls
+- HTTP 服务端 + SSE
+- 指标与限流
+- 压测工具
+- Compose
+- MCP 子集
+- 记忆压缩
 
 ## [0.3.4] - 2026-12-09
 
