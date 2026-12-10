@@ -5,6 +5,8 @@ bin/
 .vscode/
 *.log
 .tmp/
+dist/
+.demo-request.json
 
 # Generated benchmark data: rebuild with `go run ./cmd/agent kb gen`.
 # Only a 200-line sample is tracked in git.

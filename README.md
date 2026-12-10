@@ -19,6 +19,8 @@
 agent/
 ├── cmd/
 │   ├── agent/                  # CLI：参数、REPL、流式渲染、Ctrl+C
+│   ├── agentsrv/               # v0.4 HTTP/SSE 服务端、指标、pprof
+│   ├── loadgen/                # v0.4 固定并发压测工具
 │   └── mockllm/                # 本地 OpenAI 兼容 SSE 服务（演示/联调）
 ├── internal/
 │   ├── llm/                    # SDK 包装：流式累积、重试、错误分类
@@ -37,6 +39,8 @@ agent/
 ├── scripts/rag-demo.ps1        # v0.3 RAG 演示
 ├── scripts/embed_server.py     # 本地 FastEmbed /v1/embeddings（无 Key）
 ├── scripts/embed_server_onnx.py # bge-m3 ONNX /v1/embeddings（无 PyTorch）
+├── scripts/v04-demo.ps1        # v0.4 三分钟录屏脚本
+├── docs/benchmarks/v0.4-loadtest.md # v0.4 QPS/限流/池/火焰图报告
 ├── docs/vector-kb.md           # 向量库/索引参数/评测方法
 ├── docs/v0.3-rag.md            # 切片、RRF、重排、引用与拒答设计
 ├── docs/benchmarks/            # v0.2/v0.3 实测数据
@@ -193,6 +197,71 @@ bge-small-zh `Hit@5 = 2/15`。去掉唯一错误码后，词法基线失效、�
 - [切片：0 / 256 / 512 / 1024](docs/benchmarks/v0.3-chunking.md)
 - [生成质量：引用/覆盖/Gold/拒答](docs/benchmarks/v0.3-generation.md)
 - [Embedding：hash vs 本地神经模型](docs/benchmarks/v0.3-embedding.md)
+
+## v0.4 HTTP 服务端
+
+`cmd/agentsrv` 把 agent 循环暴露为 SSE 服务；`cmd/loadgen` 和 `cmd/mockllm -delay` 用于压测。
+
+```powershell
+# terminal A: deterministic model
+go run ./cmd/mockllm -addr 127.0.0.1:18080 -delay 10ms
+
+# terminal B: service (8 concurrent /v1/chat)
+go run ./cmd/agentsrv -addr 127.0.0.1:8080 `
+  -base-url http://127.0.0.1:18080/v1 -api-key mock -model mock `
+  -max-concurrency 8
+
+# stream
+[IO.File]::WriteAllText((Join-Path (Get-Location) '.demo-request.json'), '{"message":"你好"}', [Text.UTF8Encoding]::new($false))
+curl.exe -N -X POST http://127.0.0.1:8080/v1/chat `
+  -H "Content-Type: application/json" `
+  --data-binary "@.demo-request.json"
+Remove-Item .demo-request.json
+
+# metrics / pprof
+curl.exe http://127.0.0.1:8080/metrics
+curl.exe -o cpu.pprof "http://127.0.0.1:8080/debug/pprof/profile?seconds=30"
+
+# load
+go run ./cmd/loadgen -url http://127.0.0.1:8080/v1/chat -n 2000 -c 50
+```
+
+实测（12C/16T i5-12500H，16 GB，mock 10ms/chunk）：
+
+| 场景 | 成功 QPS | P50 | P95 | 429 |
+| --- | ---: | ---: | ---: | ---: |
+| 无限流 | 383.0 | 129 ms | 134 ms | 0% |
+| 限流 8 | 48.2 | 164 ms | 164 ms | 99.6% |
+| pgxpool 10 | 363.4 | 132 ms | 155 ms | 0% |
+| pgxpool 50 | 376.5 | 129 ms | 135 ms | 0% |
+
+30 秒 CPU profile 的 45.2% 落在 `runtime.cgocall` / `internal/poll.execIO`，是等待 mockllm 的 SSE I/O，
+不是 JSON；完整报告和火焰图见 [v0.4-loadtest.md](docs/benchmarks/v0.4-loadtest.md) 与
+[v0.4-cpu.svg](docs/benchmarks/v0.4-cpu.svg)。
+
+### Docker Compose
+
+```powershell
+docker compose up --build -d
+curl.exe http://127.0.0.1:8080/healthz
+```
+
+本机 Docker Hub 拉 `golang` 镜像不稳定时，用预编译本地镜像：
+
+```powershell
+powershell -File scripts/build-linux.ps1
+docker compose -f docker-compose.local.yml up --build -d
+```
+
+### 3 分钟录屏
+
+按 [scripts/v04-demo.ps1](scripts/v04-demo.ps1) 的顺序录：
+
+1. `/healthz`；
+2. 提问并看到逐字 SSE；
+3. `/metrics` 计数增长；
+4. 限流 8 下 2000×50，看到 429；
+5. 重启无限流，跑出 QPS/P95 表。
 
 ## 演示
 
@@ -662,7 +731,7 @@ go vet ./...
 
 ## 版本与发布
 
-当前基线是 `v0.3.4`。版本号只有一个来源：
+当前基线是 `v0.4.0`。版本号只有一个来源：
 
 ```text
 internal/version/version.go
@@ -672,13 +741,13 @@ internal/version/version.go
 
 ```powershell
 go build -ldflags `
-  "-X agentcli/internal/version.Version=0.3.4 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
+  "-X agentcli/internal/version.Version=0.4.0 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
   -o bin/agent.exe ./cmd/agent
 ```
 
 ```text
 $ .\bin\agent.exe version
-agent 0.3.4 (abc1234)
+agent 0.4.0 (abc1234)
 ```
 
 - 分支模型、版本规则、release/hotfix 流程：[docs/releasing.md](docs/releasing.md)

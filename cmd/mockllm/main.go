@@ -68,9 +68,15 @@ type chatRequest struct {
 
 var calcExpr = regexp.MustCompile(`[0-9][0-9+\-*/^(). ]*`)
 
+// chunkDelay is the artificial delay between streamed chunks. It is a flag so
+// load tests can use a realistic 10ms stream without editing the mock.
+var chunkDelay = 18 * time.Millisecond
+
 func main() {
 	addr := flag.String("addr", "127.0.0.1:18080", "listen address")
+	delay := flag.Duration("delay", 18*time.Millisecond, "delay between streamed chunks")
 	flag.Parse()
+	chunkDelay = *delay
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +208,9 @@ func writeText(w io.Writer, fl http.Flusher, req chatRequest, text string, chunk
 				"index": 0, "delta": map[string]any{"content": part}, "finish_reason": finish,
 			}},
 		})
-		time.Sleep(18 * time.Millisecond)
+		if chunkDelay > 0 {
+			time.Sleep(chunkDelay)
+		}
 	}
 	writeUsage(w, fl, req, promptTokens(req), approxTokens(text))
 	writeDone(w, fl)

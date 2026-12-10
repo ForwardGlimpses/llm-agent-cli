@@ -1,0 +1,11 @@
+# Local-only image: uses Linux binaries built by scripts/build-linux.ps1.
+# The normal Dockerfile builds from source; this one exists so the demo can be
+# verified when the Docker Hub golang image is unreachable.
+FROM alpine:3.20
+RUN adduser -D -H -u 10001 app
+COPY dist/linux-amd64/agentsrv /usr/local/bin/agentsrv
+COPY dist/linux-amd64/mockllm /usr/local/bin/mockllm
+USER app
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/agentsrv"]
+CMD ["-addr", ":8080"]

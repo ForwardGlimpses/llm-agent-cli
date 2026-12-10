@@ -7,16 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 Before `v1.0.0`, a `MINOR` release may contain breaking changes; they are
 marked **Breaking** below.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-10
 
-### Planned
+### Added
 
-- HTTP 服务端 + SSE
-- 指标与限流
-- 压测工具
-- Compose
-- MCP 子集
-- 记忆压缩
+- `cmd/agentsrv`: HTTP/SSE `/v1/chat`, `/healthz`, `/metrics`, and
+  `/debug/pprof`; the final stream is driven by `agent.New` + `Hooks.OnText`.
+- Four request counters, a semaphore concurrency limit with HTTP 429, and
+  optional pgxpool with `-db-max-conns` / `-db-min-conns`.
+- `cmd/loadgen`: fixed-count, fixed-concurrency QPS and P50/P95/P99 tool.
+- `cmd/mockllm -delay`: deterministic 10ms chunks for repeatable load tests.
+- 30-second CPU profile and flame graph under load; the measured bottleneck is
+  outbound mock-model SSE I/O (`runtime.cgocall` 45.2%).
+- `Dockerfile`, `docker-compose.yml`, and `docker-compose.local.yml`; Compose
+  `/healthz` verified at `v0.4.0`.
+- `docs/benchmarks/v0.4-loadtest.md` with the rate-limit and pool comparisons.
+
+### Notes
+
+- `pgxpool 10` and `50` show no material difference for this workload; the DB
+  check is not the bottleneck.
+- MCP, concurrent ingestion, tracing, and memory compaction stay out of v0.4.
 
 ## [0.3.4] - 2026-12-09
 

@@ -1,0 +1,7 @@
+.git
+.tmp
+bin
+datasets
+docs
+*.md
+!README.md

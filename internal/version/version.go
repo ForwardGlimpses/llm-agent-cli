@@ -12,7 +12,7 @@ import "fmt"
 
 var (
 	// Version is the semantic version without the leading "v".
-	Version = "0.3.4"
+	Version = "0.4.0"
 	// Commit is the short git commit, or "dev" for local builds.
 	Commit = "dev"
 	// Date is the build date, or "unknown" for local builds.

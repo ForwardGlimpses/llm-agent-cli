@@ -1,0 +1,42 @@
+services:
+  mockllm:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    image: agentcli-v04:local
+    entrypoint: ["/usr/local/bin/mockllm"]
+    command: ["-addr", ":18080", "-delay", "10ms"]
+    expose:
+      - "18080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18080/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+
+  agentsrv:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    image: agentcli-v04:local
+    command:
+      - "-addr"
+      - ":8080"
+      - "-base-url"
+      - "http://mockllm:18080/v1"
+      - "-api-key"
+      - "mock"
+      - "-model"
+      - "mock"
+      - "-max-concurrency"
+      - "8"
+    ports:
+      - "8080:8080"
+    depends_on:
+      mockllm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
