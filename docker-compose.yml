@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: agentcli-v04:0.4.0
+    image: agentcli-v04:0.4.1
     entrypoint: ["/usr/local/bin/mockllm"]
     command: ["-addr", ":18080", "-delay", "10ms"]
     expose:
@@ -18,7 +18,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: agentcli-v04:0.4.0
+    image: agentcli-v04:0.4.1
     command:
       - "-addr"
       - ":8080"

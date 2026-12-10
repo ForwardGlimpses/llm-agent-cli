@@ -38,6 +38,7 @@ type config struct {
 	system         string
 	maxTurns       int
 	maxConcurrency int
+	turnTimeout    time.Duration
 	fake           bool
 
 	dbDSN      string
@@ -52,6 +53,8 @@ type counters struct {
 	rejected  atomic.Int64
 	failed    atomic.Int64
 	completed atomic.Int64
+	accepted  atomic.Int64
+	toolCalls atomic.Int64
 }
 
 type server struct {
@@ -79,6 +82,7 @@ func parseFlags() config {
 	flag.StringVar(&cfg.system, "system", "", "system prompt (empty uses agent default)")
 	flag.IntVar(&cfg.maxTurns, "max-turns", 4, "max model requests per turn")
 	flag.IntVar(&cfg.maxConcurrency, "max-concurrency", 8, "max concurrent /v1/chat requests (0 = unlimited)")
+	flag.DurationVar(&cfg.turnTimeout, "turn-timeout", 2*time.Minute, "per-turn timeout around agent.Run")
 	flag.BoolVar(&cfg.fake, "fake", false, "return three fake SSE deltas instead of calling a model")
 	flag.StringVar(&cfg.dbDSN, "db-dsn", "", "optional PostgreSQL DSN to exercise pgxpool")
 	flag.IntVar(&cfg.dbMaxConns, "db-max-conns", 10, "pgxpool MaxConns when -db-dsn is set")
@@ -88,19 +92,40 @@ func parseFlags() config {
 	return cfg
 }
 
+var httpToolWhitelist = map[string]bool{
+	"get_current_time": true,
+	"calculator":       true,
+}
+
+// buildRegistry is the HTTP-side tool boundary. read_file is intentionally
+// absent: a remote request must never be able to read local files.
+func buildRegistry() (*tools.Registry, error) {
+	registry := tools.NewRegistry(8000)
+	for _, t := range tools.Builtins(".") {
+		if !httpToolWhitelist[t.Name] {
+			continue
+		}
+		if err := registry.Add(t); err != nil {
+			return nil, fmt.Errorf("register tool %s: %w", t.Name, err)
+		}
+	}
+	return registry, nil
+}
+
 func run(cfg config) error {
+	if cfg.turnTimeout <= 0 {
+		cfg.turnTimeout = 2 * time.Minute
+	}
 	client := llm.New(llm.Config{
 		BaseURL:        cfg.baseURL,
 		APIKey:         cfg.apiKey,
 		Model:          cfg.model,
-		RequestTimeout: 90 * time.Second,
+		RequestTimeout: cfg.turnTimeout + 30*time.Second,
 		MaxRetries:     0,
 	})
-	registry := tools.NewRegistry(8000)
-	for _, t := range tools.Builtins(".") {
-		if err := registry.Add(t); err != nil {
-			return fmt.Errorf("register tool %s: %w", t.Name, err)
-		}
+	registry, err := buildRegistry()
+	if err != nil {
+		return err
 	}
 
 	srv := &server{
@@ -197,6 +222,10 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "# TYPE agentsrv_requests_rejected_total counter\nagentsrv_requests_rejected_total %d\n", s.metrics.rejected.Load())
 	fmt.Fprintf(w, "# HELP agentsrv_requests_failed_total Requests that failed after being accepted.\n")
 	fmt.Fprintf(w, "# TYPE agentsrv_requests_failed_total counter\nagentsrv_requests_failed_total %d\n", s.metrics.failed.Load())
+	fmt.Fprintf(w, "# HELP agentsrv_requests_accepted_total Requests accepted for model execution.\n")
+	fmt.Fprintf(w, "# TYPE agentsrv_requests_accepted_total counter\nagentsrv_requests_accepted_total %d\n", s.metrics.accepted.Load())
+	fmt.Fprintf(w, "# HELP agentsrv_tool_calls_total Tool calls started by the agent.\n")
+	fmt.Fprintf(w, "# TYPE agentsrv_tool_calls_total counter\nagentsrv_tool_calls_total %d\n", s.metrics.toolCalls.Load())
 	fmt.Fprintf(w, "# HELP agentsrv_requests_completed_total Requests that completed with SSE [DONE].\n")
 	fmt.Fprintf(w, "# TYPE agentsrv_requests_completed_total counter\nagentsrv_requests_completed_total %d\n", s.metrics.completed.Load())
 	if s.pool != nil {
@@ -264,6 +293,7 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	s.metrics.accepted.Add(1)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -291,12 +321,20 @@ func (s *server) handleChat(w http.ResponseWriter, r *http.Request) {
 					writeSSE(w, fl, map[string]any{"delta": text})
 				}
 			},
+			OnToolStart: func(name, args string) {
+				s.metrics.toolCalls.Add(1)
+			},
 		},
 	})
+	turnCtx, cancel := context.WithTimeout(r.Context(), s.cfg.turnTimeout)
+	defer cancel()
 	start := time.Now()
-	res, err := ag.Run(r.Context(), message)
+	res, err := ag.Run(turnCtx, message)
 	if err != nil {
 		s.metrics.failed.Add(1)
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("turn timeout exceeded (%s)", s.cfg.turnTimeout)
+		}
 		writeSSE(w, fl, map[string]any{"error": err.Error()})
 		fmt.Fprint(w, "data: [DONE]\n\n")
 		fl.Flush()

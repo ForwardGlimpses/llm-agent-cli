@@ -228,10 +228,15 @@ go run ./cmd/loadgen -url http://127.0.0.1:8080/v1/chat -n 2000 -c 50
 
 实测（12C/16T i5-12500H，16 GB，mock 10ms/chunk）：
 
+- `-turn-timeout` 默认 2m；HTTP 工具白名单只有 `get_current_time`、`calculator`，不暴露 `read_file`；
+- `/metrics` 额外提供 `accepted_total`、`tool_calls_total`；
+- 限流口径拆成“突发拒绝”和“c=8 闭环”，不再用单一数字混报。
+
 | 场景 | 成功 QPS | P50 | P95 | 429 |
 | --- | ---: | ---: | ---: | ---: |
 | 无限流 | 383.0 | 129 ms | 134 ms | 0% |
-| 限流 8 | 48.2 | 164 ms | 164 ms | 99.6% |
+| 突发拒绝（c=50，limit 8） | —（8 accepted / 1992 rejected） | — | — | 99.6% |
+| c=8 闭环（limit 8） | **62.6** | 127 ms | 130 ms | 0% |
 | pgxpool 10 | 363.4 | 132 ms | 155 ms | 0% |
 | pgxpool 50 | 376.5 | 129 ms | 135 ms | 0% |
 
@@ -260,8 +265,8 @@ docker compose -f docker-compose.local.yml up --build -d
 1. `/healthz`；
 2. 提问并看到逐字 SSE；
 3. `/metrics` 计数增长；
-4. 限流 8 下 2000×50，看到 429；
-5. 重启无限流，跑出 QPS/P95 表。
+4. 突发拒绝：c=50 打 limit 8，看到 429；
+5. c=8 闭环：跑出 62.6 QPS / 127ms P50；再重启无限流跑基线。
 
 ## 演示
 
@@ -731,7 +736,7 @@ go vet ./...
 
 ## 版本与发布
 
-当前基线是 `v0.4.0`。版本号只有一个来源：
+当前基线是 `v0.4.1`。版本号只有一个来源：
 
 ```text
 internal/version/version.go
@@ -741,13 +746,13 @@ internal/version/version.go
 
 ```powershell
 go build -ldflags `
-  "-X agentcli/internal/version.Version=0.4.0 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
+  "-X agentcli/internal/version.Version=0.4.1 -X agentcli/internal/version.Commit=$(git rev-parse --short HEAD)" `
   -o bin/agent.exe ./cmd/agent
 ```
 
 ```text
 $ .\bin\agent.exe version
-agent 0.4.0 (abc1234)
+agent 0.4.1 (abc1234)
 ```
 
 - 分支模型、版本规则、release/hotfix 流程：[docs/releasing.md](docs/releasing.md)

@@ -4,7 +4,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-ARG VERSION=0.4.0
+ARG VERSION=0.4.1
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
       -ldflags "-s -w -X agentcli/internal/version.Version=${VERSION}" \
       -o /out/agentsrv ./cmd/agentsrv

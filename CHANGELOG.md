@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 Before `v1.0.0`, a `MINOR` release may contain breaking changes; they are
 marked **Breaking** below.
 
+## [0.4.1] - 2026-12-10
+
+### Fixed
+
+- `-turn-timeout` (default 2m) wraps `agent.Run` with `context.WithTimeout`;
+  a hung upstream returns `turn timeout exceeded` while other concurrent
+  requests continue.
+- HTTP-side tool whitelist: only `get_current_time` and `calculator`; `read_file`
+  is no longer exposed to remote requests.
+- Added `agentsrv_requests_accepted_total` and `agentsrv_tool_calls_total`.
+- Reworked the 429 table into two explicit cases: burst rejection at `c=50`
+  (8 accepted, 1992 rejected, 99.6%) and `c=8` closed loop (**62.6 QPS**,
+  P50 127ms, P95 130ms); removed the old single-number row.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added
